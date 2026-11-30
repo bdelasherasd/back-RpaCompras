@@ -39,7 +39,7 @@ let page = null;
 
 
 // Validador de pedidos
-const INTERVALO_SEGUNDOS = 360000;
+const INTERVALO_SEGUNDOS = 10;
 setInterval(async () => {
     await GenerarOrdenCompra();
     await aprobarOrdenCompra();
@@ -409,6 +409,31 @@ async function generarOrdenCompra(pedido) {
     await page.frameLocator('#iframe_body').locator('#ctl11_Btnterminar').click();
 }
 
+async function getCantidadContactos(dataPedido) {
+    if (dataPedido.rutPedido === null || dataPedido.rutPedido === "") return 0;
+
+    const rutSinDigito = dataPedido.rutPedido.split('-')[0];
+    const digitoVerificador = dataPedido.rutPedido.split('-')[1];
+    let rutPedido = rutSinDigito.padStart(10, '0') + '-' + digitoVerificador;
+
+    const sql = `select ec.EntConMail from
+                glbt_entidad en join 
+                GlbT_EntidadContacto ec on ec.pEntId = en.entid 
+                where en.entrut = '${rutPedido}'`;
+
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    return result.length;
+}
+
+async function getMailContactoSeleccionado(pedido) {
+    const sql = `select ec.EntConMail from GlbT_EntidadContacto ec
+                where ec.EntConId = '${pedido.EntConId}'`;
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    return result.length > 0 ? result[0].EntConMail : null;
+
+}
+
+
 const apruebaOrdenCompra = async (pedido) => {
     await page.getByText('Transacciones').click({ timeout: 20000 });
     await page.getByText('Adquisiciones').click({ timeout: 20000 });
@@ -480,16 +505,18 @@ const apruebaOrdenCompra = async (pedido) => {
 
     const correos = await leerTodosLosCorreosConPaginacion(page);
 
-    const numCorreos = pedido.cantidadContactos || 0;
+    const numCorreos = await getCantidadContactos(pedido);
 
     if (numCorreos <= 1) {
         // 2. Seleccionar y hacer clic exclusivamente en el primer enlace de selección disponible
         await iframeLocator.locator('a.HyperLink[href*="TabContactos"]').first().click();
         await page.waitForLoadState('load');
     } else {
-        const iaEmail = pedido.iaEmail || '';
+        const mailContactoSeleccionado = await getMailContactoSeleccionado(pedido);
+
+        // const iaEmail = pedido.iaEmail || '';
         // Seleccionar el enlace de contacto que coincida con el correo de IA
-        const enlaceContacto = await iframeLocator.locator(`a.HyperLink[href*="TabContactos"]`).filter({ hasText: iaEmail }).first();
+        const enlaceContacto = await iframeLocator.locator(`a.HyperLink[href*="TabContactos"]`).filter({ hasText: mailContactoSeleccionado }).first();
         if (await enlaceContacto.count() > 0) {
             await enlaceContacto.click();
             await page.waitForLoadState('load');
@@ -582,14 +609,18 @@ const apruebaOrdenCompra = async (pedido) => {
     await page.frameLocator('#iframe_body').locator('#ctl11_BtnVolver').click();
     await page.getByRole('link', { name: 'Salir' }).click();
     await page.frameLocator('#iframe_body').locator('#ctl11_Btnterminar').click();
+}
 
-
-
+const getVisador = async () => {
+    const sql = `select top 1 nombre from rpaVisadores where visador = 1`;
+    const result = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+    return result.length > 0 ? result[0].nombre : null;
 }
 
 const eligeVisador = async () => {
     await page.waitForTimeout(500);
-    const visador = process.env.visador;
+    // const visador = process.env.visador;
+    const visador = await getVisador();
 
     const framePopup = page.frameLocator('iframe.k-content-frame');
 

@@ -845,15 +845,15 @@ Devuelve estrictamente un objeto JSON válido con la siguiente estructura exacta
     });
 
     if (dataPedido) {
-        const okContacto = await validaEmail(dataPedido); // Suponiendo que existe una función validaEmail que retorna true si el email es válido
 
         const cantidadContactos = await getCantidadContactos(dataPedido);
+        const okContacto = cantidadContactos === 1;
         const okRut = dataPedido.rutPedido == dataPedido.iaRut && dataPedido.rutPedido !== null && dataPedido.rutPedido !== "";
         const okTotal = dataPedido.totalPedido == dataPedido.iaTotal;
         const okMoneda = dataPedido.monedaPedido == dataPedido.iaMoneda;
 
         let okParaOC = okRut && okTotal && okMoneda && okContacto;
-        if (listaPrecios != 0) {
+        if (listaPrecios != 0 && okContacto) {
             okParaOC = true;
         }
 

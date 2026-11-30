@@ -40,7 +40,7 @@ const upload = multer({ storage });
 router.get("/cola", cors(), async function (req, res) {
     showLog(req, res);
     try {
-        sql = `exec pRpaGetPedidosCola ''`
+        sql = `exec pRpaGetPedidosColaV2 ''`
         const cola = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
         res.status(200).send({ data: cola });
     } catch (error) {
@@ -170,8 +170,7 @@ router.post("/eliminarRechazada", cors(), async function (req, res) {
     showLog(req, res);
     try {
         const { idSc } = req.body;
-        const id = idSc.split('-')[0]
-        const sql = `UPDATE rpaPedidos SET eliminado = 1 WHERE id = ${id};`;
+        const sql = `UPDATE rpaPedidos SET eliminado = 1 WHERE id = ${idSc};`;
         await sequelize.query(sql, { type: sequelize.QueryTypes.UPDATE });
         res.status(200).send({ ok: true });
     } catch (error) {
@@ -183,8 +182,8 @@ router.post("/reinsertar", cors(), async function (req, res) {
     showLog(req, res);
     try {
         const { idSc, idContacto } = req.body;
-        const id = idSc.split('-')[0]
-        const sql = `UPDATE rpaPedidos SET EntConId = ${idContacto} WHERE id = ${id};`;
+        const id = idSc;
+        const sql = `UPDATE rpaPedidos SET EntConId = ${idContacto}, okParaOc=1 WHERE id = ${id};`;
         await sequelize.query(sql, { type: sequelize.QueryTypes.UPDATE });
         res.status(200).send({ ok: true });
     } catch (error) {
