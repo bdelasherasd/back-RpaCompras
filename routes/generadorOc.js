@@ -42,7 +42,7 @@ router.get("/cola", cors(), async function (req, res) {
     try {
         sql = `exec pRpaGetPedidosColaV2 ''`
         const cola = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
-        res.status(200).send({ data: cola });
+        res.status(200).send(cola);
     } catch (error) {
         res.status(500).send({ error: error.message, ok: false });
     }
