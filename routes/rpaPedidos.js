@@ -61,7 +61,19 @@ router.get("/pedidos/:nroPedido", cors(), async function (req, res) {
 router.get("/estadoRobot", cors(), async function (req, res) {
     //showLog(req, res);
     try {
-        if (procesandoPedidos) {
+        // También cuenta como "trabajando" si quedan pedidos por validar: entre un
+        // pedido y otro el validador espera hasta 15 s, y en ese intervalo la
+        // pantalla debe seguir actualizándose. Solo mientras el robot avance: si
+        // no termina ningún pedido en TIEMPO_SIN_AVANCE (por ejemplo, porque una
+        // validación falla una y otra vez), se informa inactivo y la pantalla deja
+        // de consultar la cola cada 4 s.
+        const sql = `SELECT count(*) AS cantidad FROM rpaPedidos WHERE porValidar = 1`;
+        const pendientes = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+        const robotAvanzando = Date.now() - ultimoAvanceValidacion < TIEMPO_SIN_AVANCE;
+        const quedanPorValidar =
+            pendientes.length > 0 && pendientes[0].cantidad > 0 && robotAvanzando;
+
+        if (procesandoPedidos || validandoPedidos || quedanPorValidar) {
             res.status(200).json({ message: "Robot está procesando pedidos", trabajando: true });
         } else {
             res.status(200).json({ message: "Robot está inactivo", trabajando: false });
@@ -208,6 +220,13 @@ async function getPedidos(nroPedido) {
 
 let procesandoPedidos = false;
 
+// Momento (ms) del último avance del robot: fin de la descarga de pedidos desde
+// Fin700 o un pedido validado. Lo usa /estadoRobot.
+let ultimoAvanceValidacion = 0;
+// Tiempo máximo sin avance para seguir informando "trabajando" (90 s: el
+// validador revisa cada 15 s y la lectura con IA puede tardar).
+const TIEMPO_SIN_AVANCE = 90 * 1000;
+
 const procesaData = async (nroPedido) => {
     if (procesandoPedidos) {
         console.log("Procesando pedidos. Skipping this run.");
@@ -244,6 +263,7 @@ const procesaData = async (nroPedido) => {
         throw error;
     } finally {
         procesandoPedidos = false;
+        ultimoAvanceValidacion = Date.now();
     }
 
 }
@@ -590,6 +610,7 @@ const encolaValidacion = async (pedido) => {
         }
         await new Promise(resolve => setTimeout(resolve, 2000));
         console.log(`Pedido ID: ${pedido.id} validado correctamente.`);
+        ultimoAvanceValidacion = Date.now();
     } catch (e) {
         console.log(`Error al validar pedido ID: ${pedido.id}:`, e.message);
     } finally {

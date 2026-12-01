@@ -40,8 +40,39 @@ const upload = multer({ storage });
 router.get("/cola", cors(), async function (req, res) {
     showLog(req, res);
     try {
-        sql = `exec pRpaGetPedidosColaV2 ''`
+        sql = `exec pRpaGetPedidosColaVO2 ''`
         const cola = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+
+        // Datos de la validación del robot que la grilla necesita y el SP no entrega:
+        // porValidar (aún no se chequea), okRut, okTotal, okMoneda, monedaPedido
+        // (moneda en Fin700) e iaMoneda (moneda leída del documento).
+        // El id de la cola es el id de rpaPedidos (mismo criterio que /ScPorId).
+        const ids = cola
+            .map((e) => parseInt(String(e.id).split("-")[0]))
+            .filter((id) => !isNaN(id));
+        if (ids.length > 0) {
+            sql = `select id, porValidar, okRut, okTotal, okMoneda, monedaPedido, iaMoneda
+                   from rpaPedidos where id in (${ids.join(",")})`;
+            const validaciones = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+            const validacionPorId = {};
+            validaciones.forEach((v) => {
+                validacionPorId[v.id] = v;
+            });
+            cola.forEach((e) => {
+                const v = validacionPorId[parseInt(String(e.id).split("-")[0])] || {};
+                // Si el SP todavía entrega la SC como "pendiente", se mantiene pendiente
+                // aunque el robot la haya validado justo entre ambas consultas. Así la
+                // fila no mezcla datos antiguos del SP (sin RUT ni OCR) con la
+                // validación nueva; se completa en la siguiente actualización.
+                e.porValidar = Boolean(v.porValidar) || e.estado === "pendiente";
+                e.okRut = v.okRut;
+                e.okTotal = v.okTotal;
+                e.okMoneda = v.okMoneda;
+                e.monedaPedido = v.monedaPedido;
+                e.iaMoneda = v.iaMoneda;
+            });
+        }
+
         res.status(200).send(cola);
     } catch (error) {
         res.status(500).send({ error: error.message, ok: false });
@@ -77,7 +108,7 @@ router.get("/combustibles/planilla", cors(), async function (req, res) {
 router.get("/historial", cors(), async function (req, res) {
     showLog(req, res);
     try {
-        sql = `exec pRpaGetPedidosHistorial ''`
+        sql = `exec pRpaGetPedidosHistorialVO2 ''`
         const historial = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
         res.status(200).send(historial);
     } catch (error) {
@@ -86,10 +117,36 @@ router.get("/historial", cors(), async function (req, res) {
 }
 );
 
+router.get("/countHistorial", cors(), async function (req, res) {
+    showLog(req, res);
+    try {
+        sql = `select count(*) as count from rpaPedidos`
+        const historial = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+        res.status(200).send(historial);
+    } catch (error) {
+        res.status(500).send({ error: error.message, ok: false });
+    }
+}
+);
+
+router.get("/countOcsHoy", cors(), async function (req, res) {
+    showLog(req, res);
+    try {
+        sql = `select count(*) as count from rpaPedidos where isnull(nroOc,0) <> 0`
+        const historial = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+        res.status(200).send(historial);
+    } catch (error) {
+        res.status(500).send({ error: error.message, ok: false });
+    }
+}
+);
+
+
+
 router.get("/ocsHoy", cors(), async function (req, res) {
     showLog(req, res);
     try {
-        sql = `exec pRpaGetPedidosOcsHoy ''`
+        sql = `exec pRpaGetPedidosOcsHoyVO2 ''`
         const historial = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
         res.status(200).send(historial);
     } catch (error) {
