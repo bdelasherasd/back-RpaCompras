@@ -131,6 +131,11 @@ var rpaCombustibles = sequelize.define("rpaCombustibles", {
     type: DataTypes.INTEGER,
     field: 'nroOc',
     allowNull: true
+  },
+  mensajeError: {
+    type: DataTypes.STRING(255),
+    field: 'mensaje_error',
+    allowNull: true
   }
 }, {
   tableName: "rpaCombustibles"

@@ -99,6 +99,10 @@ const aprobarOrdenCompra = async () => {
         }
     } catch (error) {
         console.error("Error aprobando orden de compra:", error);
+        await rpaPedidos.update(
+            { mensajeError: `Error aprobando orden de compra: ${error.message}` },
+            { where: { nroPedido: NumSolicitud } }
+        );
     } finally {
         generandoOrdenCompra = false;
     }
@@ -107,10 +111,12 @@ const aprobarOrdenCompra = async () => {
 const GenerarOrdenCompraCombustibles = async () => {
     if (generandoOrdenCompra) return;
     generandoOrdenCompra = true;
+    let pedidoId;
     try {
         const sql = `
             SELECT top 1
-                 factura
+                 id
+                ,factura
                 ,gd
                 ,empresa
                 ,n_empresa
@@ -129,8 +135,9 @@ const GenerarOrdenCompraCombustibles = async () => {
                 ,ie_real
             FROM rpaCombustibles
             WHERE nroOc=0
-            group by 
-                factura
+            group by
+                id
+                ,factura
                 ,gd
                 ,empresa
                 ,n_empresa
@@ -151,11 +158,16 @@ const GenerarOrdenCompraCombustibles = async () => {
         const pendientes = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
         for (const pedido of pendientes) {
             console.log(`Iniciando generación de orden de compra para pedido ID: ${pedido.n_solicitud_id_forms}`);
+            pedidoId = pedido.id;
             await encolaProcesoOrdenCombustibles(pedido);
         }
 
     } catch (error) {
         console.error("Error generando orden de compra:", error);
+        await rpaCombustibles.update(
+            { mensajeError: `Error generando orden de compra: ${error.message}` },
+            { where: { id: pedidoId } }
+        );
     } finally {
         generandoOrdenCompra = false;
     }
@@ -199,6 +211,10 @@ const encolaProcesoOrden = async (pedido) => {
         await logoutFin700();
     } catch (error) {
         console.error(`Error procesando orden de compra para pedido ID: ${pedido.id}`, error);
+        await rpaPedidos.update(
+            { mensajeError: `Error procesando orden de compra: ${error.message}` },
+            { where: { id: pedido.id } }
+        );
     } finally {
         if (browser) {
             await browser.close();

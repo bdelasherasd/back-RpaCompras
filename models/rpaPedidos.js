@@ -28,7 +28,8 @@ var rpaPedidos = sequelize.define("rpaPedidos", {
   iaEmail: type.STRING,
   cantidadContactos: type.INTEGER,
   eliminado: type.BOOLEAN,
-  EntConId: type.INTEGER
+  EntConId: type.INTEGER,
+  mensajeError: type.STRING
 });
 //sequelize.sync({ alter: true });
 
