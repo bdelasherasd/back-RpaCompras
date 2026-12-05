@@ -134,7 +134,7 @@ var rpaCombustibles = sequelize.define("rpaCombustibles", {
   },
   mensajeError: {
     type: DataTypes.STRING(255),
-    field: 'mensaje_error',
+    field: 'mensajeError',
     allowNull: true
   }
 }, {
