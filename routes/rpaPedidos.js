@@ -215,7 +215,25 @@ async function getPedidos(nroPedido) {
 
 
     let data = await sequelizeFin700.query(query);
-    return data[0];
+
+    let dataDepurada = []
+    for (let row of data[0]) {
+
+        let sql2 = `Select top 1 * from rpaPedidos where NroPedido = ${row.NumPedido} `;
+        let result = await sequelize.query(sql2);
+        if (result[0].length > 0) {
+            continue; // Skip this row if it exists in rpaPedidos and is not marked as eliminado
+        }
+
+        dataDepurada.push({
+            EmpId: row.EmpId,
+            NumPedido: row.NumPedido,
+            ListaPrecios: row.ListaPrecios
+        });
+    }
+
+
+    return dataDepurada;
 }
 
 let procesandoPedidos = false;
