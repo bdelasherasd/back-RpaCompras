@@ -237,7 +237,7 @@ const procesaData = async (nroPedido) => {
 
     //nroPedido = 1644900;
     let NroDePedidos = await getPedidos(nroPedido);
-    browser = await chromium.launch({ headless: false });
+    browser = await chromium.launch({ headless: true });
     page = await browser.newPage();
 
     await page.goto(urlfin700);
