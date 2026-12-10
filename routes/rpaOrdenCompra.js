@@ -70,8 +70,8 @@ const GenerarOrdenCompra = async () => {
 const aprobarOrdenCompra = async () => {
     if (generandoOrdenCompra) return;
     generandoOrdenCompra = true;
+    let NumSolicitud;
     try {
-        let NumSolicitud;
         const sql = `select top 1 rtrim(NumSolicitud) as NumSolicitud, 
                             OcCabId, 
                             isnull(rtrim(AdqOwner), '') as AdqOwner 
