@@ -450,6 +450,9 @@ async function procesaPedido(empId, nroPedido, listaPrecios) {
 
 
     if (cantidadTr > 2) {
+        // esperar 2 segundos antes de procesar las líneas
+        await page.waitForTimeout(2000);
+
         for (let i = 2; i <= cantidadTr - 1; i++) {
             await procesaLineaDocumentos(empId, nroPedido, i, totalPedidoFloat, monedaPedido, listaPrecios);
         }
