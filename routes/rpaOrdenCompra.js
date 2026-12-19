@@ -38,9 +38,21 @@ let browser = null;
 let page = null;
 
 
+// 08:00 -> 8 * 60 + 0 = 480 minutos
+// 18:45 -> 18 * 60 + 45 = 1125 minutos
+const HORA_INICIO_MINUTOS = 8 * 60 + 0;
+const HORA_FIN_MINUTOS = 18 * 60 + 45;
+function estaEnRangoHorario(fecha = new Date()) {
+    const minutosActuales = fecha.getHours() * 60 + fecha.getMinutes();
+    return minutosActuales >= HORA_INICIO_MINUTOS && minutosActuales <= HORA_FIN_MINUTOS;
+}
+
 // Validador de pedidos
 const INTERVALO_SEGUNDOS = 10;
 setInterval(async () => {
+    // if (!estaEnRangoHorario()) {
+    //     return;
+    // }
     await GenerarOrdenCompra();
     await aprobarOrdenCompra();
     await GenerarOrdenCompraCombustibles();
@@ -72,29 +84,31 @@ const aprobarOrdenCompra = async () => {
     generandoOrdenCompra = true;
     let NumSolicitud;
     try {
-        const sql = `select top 1 rtrim(NumSolicitud) as NumSolicitud, 
-                            OcCabId, 
-                            isnull(rtrim(AdqOwner), '') as AdqOwner 
-                       from adqt_occab 
-                      where usuarioProceso = '${process.env.uidfin700}' 
-                        and ConEstCod=1
-                      order by OcCabId`;
-        const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+        const sql =
+            `SELECT TOP 1
+                        RTRIM(cab.NumSolicitud) AS NumSolicitud,
+                        cab.OcCabId,
+                        ISNULL(RTRIM(cab.AdqOwner), '') AS AdqOwner
+                    FROM adqt_occab AS cab
+                    INNER JOIN rpaPedidos AS ped
+                        ON ped.nroOc = cab.OcCabId
+                    WHERE cab.usuarioProceso = 'RPAADQ'
+                    AND cab.ConEstCod = 1
+                    ORDER BY cab.OcCabId;`;
+        const result = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
         if (result.length > 0) {
             const adqOwner = result[0].AdqOwner;
             NumSolicitud = result[0].NumSolicitud;
             const OcCabId = result[0].OcCabId;
 
-            await controlaAdqOwner(NumSolicitud, OcCabId, adqOwner);
-            if (adqOwner === '') {
-                NumSolicitud = result[0].NumSolicitud;
-                const sql = `SELECT top 1 * FROM rpaPedidos 
+
+            NumSolicitud = result[0].NumSolicitud;
+            const sql = `SELECT top 1 * FROM rpaPedidos 
                           WHERE NroPedido = ${NumSolicitud}`;
-                const pendientes = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
-                for (const pedido of pendientes) {
-                    console.log(`Iniciando aprobación de orden de compra para pedido ID: ${pedido.id}`);
-                    await encolaAprobacionOrden(pedido);
-                }
+            const pendientes = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+            for (const pedido of pendientes) {
+                console.log(`Iniciando aprobación de orden de compra para pedido ID: ${pedido.id}`);
+                await encolaAprobacionOrden(pedido, adqOwner);
             }
         }
     } catch (error) {
@@ -175,23 +189,47 @@ const GenerarOrdenCompraCombustibles = async () => {
 
 
 
-const controlaAdqOwner = async (NumSolicitud, OcCabId, adqOwner) => {
-    if (adqOwner === '') {
-        await rpaOC.destroy({
-            where: { NroOc: OcCabId, mensaje: { [Op.like]: '%Error Rpa #1%' } }
-        });
-    } else {
-        // si no existe que cree el error en rpaOC
-        // antes del create, se podría verificar si ya existe un error similar
-        const existingError = await rpaOC.findOne({
-            where: { NroOc: OcCabId, mensaje: { [Op.like]: '%Error Rpa #1%' } }
-        });
-        if (existingError) return;
-        await rpaOC.create({
-            NroOc: OcCabId,
-            mensaje: `Documento ${OcCabId} está siendo usado por otro usuario (Error Rpa #1)`
-        });
+const controlaAdqOwner = async () => {
+    await navegaMenusOwner()
+}
+
+async function navegaMenusOwner() {
+    // Implement the logic to navigate menus for the owner
+    try {
+        // Implement the navigation logic here
+        await page.getByText('Configuración Fin700').click({ timeout: 20000 });
+        await page.getByText('Parámetros de Adquisiciones').click({ timeout: 20000 });
+        await page.getByRole('link', { name: 'Desvinculador Documentos de Adquisiciones' }).click({ timeout: 20000 });
+
+        await page.waitForLoadState('load');
+
+        let frame = await page.locator('iframe[name="iframe_body"]').contentFrame();
+
+        //*[@id="ctl11_rdlDocumentos_1"]
+        await frame.locator('//*[@id="ctl11_rdlDocumentos_1"]').click();
+
+        //*[@id="HyperLink1"]
+        await frame.locator('//*[@id="HyperLink1"]').click();
+
+        //*[@id="ctl11_chkSelTodos"]
+        await frame.locator('//*[@id="ctl11_chkSelTodos"]').click();
+
+        //*[@id="ctl11_btnProcesar"]
+        await frame.locator('//*[@id="ctl11_btnProcesar"]').click();
+
+        await page.waitForTimeout(2000);
+
+        await page.waitForLoadState('load');
+    } catch (error) {
+        console.error(`Error navegando menús para pedido ID: ${pedido.id}`, error);
+        throw error;
     }
+
+
+}
+
+async function liberarOwner() {
+    // Implement the logic to release the owner
 }
 
 const encolaProcesoOrden = async (pedido) => {
@@ -224,7 +262,7 @@ const encolaProcesoOrden = async (pedido) => {
     }
 }
 
-const encolaAprobacionOrden = async (pedido) => {
+const encolaAprobacionOrden = async (pedido, adqOwner) => {
     // Implement the logic for enqueuing order approval
     const urlfin700 = process.env.urlfin700;
     try {
@@ -235,6 +273,9 @@ const encolaAprobacionOrden = async (pedido) => {
 
         await loginFin700();
         console.log("Login successful");
+        if (adqOwner.trim() != '') {
+            await controlaAdqOwner();
+        }
         await apruebaOrdenCompra(pedido);
         await logoutFin700();
     } catch (error) {
@@ -471,7 +512,7 @@ const apruebaOrdenCompra = async (pedido) => {
     await frame.locator('#ctl11_EntRazonSocial_EntRazonSocial_texto').press('Tab');
 
 
-    let nroOc = await getNroOc(pedido);
+    let nroOc = pedido.NroOc;
 
     // seleccionar el pedido desde
     await frame.locator('#ctl11_OcCabIdDesde').click();
@@ -716,23 +757,23 @@ async function leerTodosLosCorreosConPaginacion(page) {
     return correosUnicos;
 }
 
-const getNroOc = async (pedido) => {
-    // Implement the logic to get the order number based on the pedido object
-    // This is a placeholder implementation and should be replaced with actual logic
+// const getNroOc = async (pedido) => {
+//     // Implement the logic to get the order number based on the pedido object
+//     // This is a placeholder implementation and should be replaced with actual logic
 
-    const sql =
-        `SELECT ocCabId FROM adqt_occab 
-      WHERE pempid = ${pedido.empId}
-        AND usuarioProceso = '${process.env.uidfin700}'
-        AND numSolicitud = ${pedido.nroPedido}`;
+//     const sql =
+//         `SELECT ocCabId FROM adqt_occab 
+//       WHERE pempid = ${pedido.empId}
+//         AND usuarioProceso = '${process.env.uidfin700}'
+//         AND numSolicitud = ${pedido.nroPedido}`;
 
-    let result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
-    if (result.length > 0) {
-        return result[0].ocCabId;
-    }
+//     let result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+//     if (result.length > 0) {
+//         return result[0].ocCabId;
+//     }
 
-    return null; // Return null if no order number is found 
-}
+//     return null; // Return null if no order number is found 
+// }
 
 const generarOrdenCompraCombustibles = async (pedido) => {
 

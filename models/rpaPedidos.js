@@ -29,12 +29,15 @@ var rpaPedidos = sequelize.define("rpaPedidos", {
   cantidadContactos: type.INTEGER,
   eliminado: type.BOOLEAN,
   EntConId: type.INTEGER,
-  mensajeError: type.STRING
+  mensajeError: type.STRING,
+  cantidadMonedas: type.INTEGER,
+  listaPrecios: type.INTEGER,
+  correlativo: type.INTEGER
 });
 //sequelize.sync({ alter: true });
 
 try {
-  sequelize.sync();
+  sequelize.sync({ alter: true });
 } catch (error) {
   console.error('Unable to connect to the database:', error);
 }

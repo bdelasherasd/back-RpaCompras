@@ -3,7 +3,7 @@ var router = express.Router({ mergeParams: true });
 var cors = require("cors");
 const multer = require("multer");
 const path = require("path");
-var rpaHorario = require("../models/rpaHorario");
+var rpaPedidos = require("../models/rpaPedidos");
 const showLog = require("../middleware/showLog");
 const XLSX = require("xlsx");
 const fs = require("fs");
@@ -227,10 +227,19 @@ router.post("/eliminarRechazada", cors(), async function (req, res) {
     showLog(req, res);
     try {
         const { idSc } = req.body;
-        const sql = `UPDATE rpaPedidos SET eliminado = 1 WHERE id = ${idSc};`;
-        await sequelize.query(sql, { type: sequelize.QueryTypes.UPDATE });
+
+        const pedido = await rpaPedidos.findByPk(idSc);
+        if (pedido) {
+            if (pedido.correlativo == -1) {
+                await rpaPedidos.destroy({ where: { id: idSc } });
+            } else {
+                await rpaPedidos.update({ eliminado: 1 }, { where: { id: idSc } });
+            }
+        }
         res.status(200).send({ ok: true });
-    } catch (error) {
+
+    }
+    catch (error) {
         res.status(500).send({ error: error.message, ok: false });
     }
 });

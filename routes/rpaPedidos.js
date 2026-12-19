@@ -201,6 +201,9 @@ var reprograma = function (taskdata, idTask) {
 };
 
 async function getPedidos(nroPedido) {
+    //nroPedido = 1654917
+
+
     const query = `
     SELECT PedCab.pEmpId EmpId, PedCab.PedidoMaterialId AS NumPedido, PedCab.pListaPreCabId as ListaPrecios 
     FROM Adqt_ProcesoCompraCab Cab 
@@ -208,7 +211,7 @@ async function getPedidos(nroPedido) {
     INNER JOIN LogT_PedidoMaterialDet PedDet ON ProDet.pPedidoMaterialDetId = PedDet.PedidoMaterialDetId 
     INNER JOIN LogT_PedidoMaterialCab PedCab ON PedDet.pPedidoMaterialId = PedCab.PedidoMaterialId 
     INNER JOIN Usu_Usuarios Usu ON PedCab.UsuarioProceso = Usu.ID_USUARIO 
-    WHERE Cab.ConEstCod = 1 
+    WHERE Cab.ConEstCod in (1,2) 
       AND Cab.UsuarioProceso = 'RPAADQ'
       and (PedCab.PedidoMaterialId = ${nroPedido} or ${nroPedido} = 0)
     GROUP BY PedCab.pEmpId, PedCab.PedidoMaterialId, PedCab.pListaPreCabId`.replace(/[\r\n]+/g, " ");
@@ -232,8 +235,13 @@ async function getPedidos(nroPedido) {
         });
     }
 
+    //Simula un top 1
+    let primerElemento = [];
+    if (dataDepurada.length > 0) {
+        primerElemento.push(dataDepurada[0]);
+    }
 
-    return dataDepurada;
+    return primerElemento;
 }
 
 let procesandoPedidos = false;
@@ -255,7 +263,7 @@ const procesaData = async (nroPedido) => {
 
     //nroPedido = 1644900;
     let NroDePedidos = await getPedidos(nroPedido);
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: false });
     page = await browser.newPage();
 
     await page.goto(urlfin700);
@@ -443,7 +451,7 @@ async function procesaPedido(empId, nroPedido, listaPrecios) {
 
     if (cantidadTr > 2) {
         for (let i = 2; i <= cantidadTr - 1; i++) {
-            await procesaLineaDocumentos(empId, nroPedido, i, totalPedidoFloat, monedaPedido);
+            await procesaLineaDocumentos(empId, nroPedido, i, totalPedidoFloat, monedaPedido, listaPrecios);
         }
         console.log(`Se procesaron ${cantidadTr - 2} líneas de documentos físicos.`);
         await page.waitForTimeout(1000);
@@ -455,6 +463,11 @@ async function procesaPedido(empId, nroPedido, listaPrecios) {
         if (listaPrecios != 0) {
             porValidar = false;
             okParaOC = true;
+        }
+        const data = { empId: empId };
+        const correlativo = await getCorrelativo(data);
+        if (okParaOC && correlativo == -1) {
+            okParaOC = false;
         }
 
         await rpaPedidos.create({
@@ -471,7 +484,9 @@ async function procesaPedido(empId, nroPedido, listaPrecios) {
             okParaOC: okParaOC,
             NroOc: 0,
             totalPedido: totalPedidoFloat,
-            monedaPedido: monedaPedido
+            monedaPedido: monedaPedido,
+            listaPrecios: listaPrecios,
+            correlativo: correlativo
         });
     }
 
@@ -484,7 +499,7 @@ async function procesaPedido(empId, nroPedido, listaPrecios) {
 
 }
 
-const procesaLineaDocumentos = async (empId, nroPedido, linea, totalPedidoFloat, monedaPedido) => {
+const procesaLineaDocumentos = async (empId, nroPedido, linea, totalPedidoFloat, monedaPedido, listaPrecios) => {
     const frameBorder = await page.locator('xpath=/html/body/div[6]/div[2]/iframe').contentFrame();
     console.log(`frameBorder ${await frameBorder.locator('body').count()}`);
     const enlaceImagen = await frameBorder.locator(`xpath=//*[@id="ctl11_TabDocumentosAsociados"]/tbody/tr[${linea}]/td[2]/a/p/img`);
@@ -553,6 +568,10 @@ const procesaLineaDocumentos = async (empId, nroPedido, linea, totalPedidoFloat,
         fs.writeFileSync(savePath, response.data);
         console.log(`¡Archivo guardado exitosamente en: ${savePath}`);
 
+        const data = { empId: empId }
+        const correlativo = await getCorrelativo(data);
+
+
         await rpaPedidos.create({
             empId: empId,
             nroPedido: nroPedido,
@@ -567,7 +586,9 @@ const procesaLineaDocumentos = async (empId, nroPedido, linea, totalPedidoFloat,
             okParaOC: false,
             NroOc: 0,
             totalPedido: totalPedidoFloat,
-            monedaPedido: monedaPedido
+            monedaPedido: monedaPedido,
+            listaPrecios: listaPrecios,
+            correlativo: correlativo
         });
         console.log("Registro almacenado en Sequelize correctamente.");
     } catch (e) {
@@ -590,12 +611,15 @@ let validandoPedidos = false;
 const ValidarPedidos = async () => {
     try {
         // Aquí iría la lógica para validar los pedidos pendientes
-        const sql = `SELECT top 1 * FROM rpaPedidos WHERE porValidar = 1`;
+        let sql = `SELECT top 1 * FROM rpaPedidos WHERE porValidar = 1`;
         const pendientes = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
         for (const pedido of pendientes) {
             console.log(`Validando pedido ID: ${pedido.id}`);
             await encolaValidacion(pedido);
         }
+        sql = `exec sp_EliminarDuplicadosRpaPedidos`;
+        await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+
         // Ejemplo: podrías consultar la base de datos y procesar los pedidos que necesiten validación
     } catch (e) {
         console.log("Error al validar pedidos:", e.message);
@@ -768,6 +792,13 @@ const iaSinArchivoValido = async (pedido, listaPrecios) => {
     } else {
         okParaOC = false;
     }
+
+    const correlativo = await getCorrelativo(pedido);
+
+    if (correlativo == -1) {
+        okParaOC = false;
+    }
+
     const [rowsUpdated] = await rpaPedidos.update(
         {
             iaRut: '',
@@ -885,7 +916,9 @@ Devuelve estrictamente un objeto JSON válido con la siguiente estructura exacta
 
     if (dataPedido) {
 
+        const correlativo = await getCorrelativo(dataPedido);
         const cantidadContactos = await getCantidadContactos(dataPedido);
+        const cantidadMonedas = await getCantidadMonedas(dataPedido);
         const okContacto = cantidadContactos === 1;
         const okRut = dataPedido.rutPedido == dataPedido.iaRut && dataPedido.rutPedido !== null && dataPedido.rutPedido !== "";
         const okTotal = dataPedido.totalPedido == dataPedido.iaTotal;
@@ -896,6 +929,14 @@ Devuelve estrictamente un objeto JSON válido con la siguiente estructura exacta
             okParaOC = true;
         }
 
+        if (cantidadMonedas > 1) {
+            okParaOC = false;
+        }
+
+        if (okParaOC && correlativo == -1) {
+            okParaOC = false;
+        }
+
         await rpaPedidos.update(
             {
                 okRut,
@@ -904,7 +945,8 @@ Devuelve estrictamente un objeto JSON válido con la siguiente estructura exacta
                 okParaOC: okParaOC,
                 okContacto: okContacto,
                 porValidar: false,
-                cantidadContactos: cantidadContactos
+                cantidadContactos: cantidadContactos,
+                cantidadMonedas: cantidadMonedas
             },
             {
                 where: {
@@ -971,6 +1013,32 @@ async function getCantidadContactos(dataPedido) {
 
     const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
     return result.length;
+}
+
+async function getCantidadMonedas(dataPedido) {
+    const sql = `
+        SELECT count(distinct PedDet.pMonedaId) as cantidadMonedas
+        FROM Adqt_ProcesoCompraCab Cab 
+        INNER JOIN AdqT_ProcesoCompraDet ProDet ON Cab.ProCompraCabId = ProDet.pProCompraCabId 
+        INNER JOIN LogT_PedidoMaterialDet PedDet ON ProDet.pPedidoMaterialDetId = PedDet.PedidoMaterialDetId 
+        INNER JOIN LogT_PedidoMaterialCab PedCab ON PedDet.pPedidoMaterialId = PedCab.PedidoMaterialId 
+        INNER JOIN Usu_Usuarios Usu ON PedCab.UsuarioProceso = Usu.ID_USUARIO 
+        LEFT JOIN GlbT_Entidad Ent ON Ent.EntId = PedDet.pEntId
+        INNER JOIN GlbT_Monedas Mon ON Mon.MonedaId = PedDet.pMonedaId
+        WHERE 
+        Cab.UsuarioProceso = 'RPAADQ'
+        AND PedCab.pEmpId = ${dataPedido.empId}
+        AND PedCab.PedidoMaterialId = ${dataPedido.nroPedido}
+`;
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    console.log(result[0]);
+    return result[0].cantidadMonedas;
+}
+
+async function getCorrelativo(dataPedido) {
+    const sql = `Exec pRpaValidaCorrelativoOC ${dataPedido.empId}, 0, 0 `;
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    return result[0].correlativo;
 }
 
 
