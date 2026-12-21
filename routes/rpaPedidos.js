@@ -263,6 +263,13 @@ const procesaData = async (nroPedido) => {
 
     //nroPedido = 1644900;
     let NroDePedidos = await getPedidos(nroPedido);
+    if (NroDePedidos.length === 0) {
+        console.log("No hay pedidos para procesar.");
+        procesandoPedidos = false;
+        return;
+    }
+
+
     browser = await chromium.launch({ headless: false });
     page = await browser.newPage();
 
