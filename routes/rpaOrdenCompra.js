@@ -104,8 +104,8 @@ const aprobarOrdenCompra = async () => {
 
             NumSolicitud = result[0].NumSolicitud;
             const sql = `SELECT top 1 * FROM rpaPedidos 
-                          WHERE NroPedido = ${NumSolicitud}`;
-            const pendientes = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+                          WHERE NroPedido = :nroPedido`;
+            const pendientes = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { nroPedido: Number(NumSolicitud) } });
             for (const pedido of pendientes) {
                 console.log(`Iniciando aprobación de orden de compra para pedido ID: ${pedido.id}`);
                 await encolaAprobacionOrden(pedido, adqOwner);
@@ -314,8 +314,8 @@ const encolaProcesoOrdenCombustibles = async (pedido) => {
 
 
 const pedidoSinOc = async (pedido) => {
-    sql = `select * from adqt_occab where pempid = ${pedido.empId} and NumSolicitud='${pedido.nroPedido}'`;
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    sql = `select * from adqt_occab where pempid = :empId and NumSolicitud = :nroPedido`;
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { empId: pedido.empId, nroPedido: String(pedido.nroPedido) } });
     if (result.length > 0) {
         pedido.NroOc = result[0].OcCabId;
         await rpaPedidos.update(
@@ -476,16 +476,16 @@ async function getCantidadContactos(dataPedido) {
     const sql = `select ec.EntConMail from
                 glbt_entidad en join 
                 GlbT_EntidadContacto ec on ec.pEntId = en.entid 
-                where en.entrut = '${rutPedido}'`;
+                where en.entrut = :rutPedido`;
 
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { rutPedido } });
     return result.length;
 }
 
 async function getMailContactoSeleccionado(pedido) {
     const sql = `select ec.EntConMail from GlbT_EntidadContacto ec
-                where ec.EntConId = '${pedido.EntConId}'`;
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+                where ec.EntConId = :EntConId`;
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { EntConId: pedido.EntConId } });
     return result.length > 0 ? result[0].EntConMail : null;
 
 }
@@ -782,8 +782,8 @@ const generarOrdenCompraCombustibles = async (pedido) => {
 
     const sql = `select *
         from rpaCombustibles
-        where n_solicitud_id_forms = '${pedido.n_solicitud_id_forms}'`;
-    let pedidoDetalles = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
+        where n_solicitud_id_forms = :nSolicitud`;
+    let pedidoDetalles = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { nSolicitud: String(pedido.n_solicitud_id_forms) } });
     for (let detalle of pedidoDetalles) {
         // Aquí puedes procesar cada detalle de la orden de compra de combustibles
         await procesarDetalleCombustible(detalle); // Llama a una función que procese cada detalle

@@ -4,6 +4,7 @@ var cors = require("cors");
 var sequelize = require("../models/sequelizeConnection");
 var sequelizeFin700 = require("../models/sequelizeFin700");
 const showLog = require("../middleware/showLog");
+const { permiso } = require("../middleware/sesion");
 const rpaPedidos = require("../models/rpaPedidos");
 const rpaHorario = require("../models/rpaHorario");
 const task = require("../models/task");
@@ -46,7 +47,7 @@ router.options("*", async function (req, res) {
 let browser = null;
 let page = null;
 
-router.get("/pedidos/:nroPedido", cors(), async function (req, res) {
+router.get("/pedidos/:nroPedido", cors(), permiso("ejecutor-rpa"), async function (req, res) {
     showLog(req, res);
     const { nroPedido } = req.params;
     try {
@@ -86,7 +87,7 @@ router.get("/estadoRobot", cors(), async function (req, res) {
 
 
 
-router.post("/agendaCron", cors(), async function (req, res) {
+router.post("/agendaCron", cors(), permiso("ejecutor-rpa", "combustibles"), async function (req, res) {
     showLog(req, res);
     const { nroPedido, frecuencia, horario } = req.body;
 
@@ -213,17 +214,17 @@ async function getPedidos(nroPedido) {
     INNER JOIN Usu_Usuarios Usu ON PedCab.UsuarioProceso = Usu.ID_USUARIO 
     WHERE Cab.ConEstCod in (1,2) 
       AND Cab.UsuarioProceso = 'RPAADQ'
-      and (PedCab.PedidoMaterialId = ${nroPedido} or ${nroPedido} = 0)
+      and (PedCab.PedidoMaterialId = :nroPedido or :nroPedido = 0)
     GROUP BY PedCab.pEmpId, PedCab.PedidoMaterialId, PedCab.pListaPreCabId`.replace(/[\r\n]+/g, " ");
 
 
-    let data = await sequelizeFin700.query(query);
+    let data = await sequelizeFin700.query(query, { replacements: { nroPedido: Number(nroPedido) } });
 
     let dataDepurada = []
     for (let row of data[0]) {
 
-        let sql2 = `Select top 1 * from rpaPedidos where NroPedido = ${row.NumPedido} `;
-        let result = await sequelize.query(sql2);
+        let sql2 = `Select top 1 * from rpaPedidos where NroPedido = :nroPedido`;
+        let result = await sequelize.query(sql2, { replacements: { nroPedido: row.NumPedido } });
         if (result[0].length > 0) {
             continue; // Skip this row if it exists in rpaPedidos and is not marked as eliminado
         }
@@ -692,8 +693,8 @@ const getDataFin700 = async (pedido) => {
         WHERE --Cab.ConEstCod = 1 
         --AND 
         Cab.UsuarioProceso = 'RPAADQ'
-        AND PedCab.pEmpId = ${pedido.empId}
-        AND PedCab.PedidoMaterialId = ${pedido.nroPedido}
+        AND PedCab.pEmpId = :empId
+        AND PedCab.PedidoMaterialId = :nroPedido
         GROUP BY 
             PedCab.pEmpId, 
             PedCab.PedidoMaterialId, 
@@ -702,7 +703,7 @@ const getDataFin700 = async (pedido) => {
             Mon.MonSimbolo,
             PedCab.pListaPreCabId;
 `;
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { empId: pedido.empId, nroPedido: pedido.nroPedido } });
     const data = result[0];
     await rpaPedidos.update(
         { rutPedido: limpiaRut(data.EntRut), totalPedido: data.TotalPedido, monedaPedido: data.MonSimbolo },
@@ -981,9 +982,9 @@ async function validaEmail(dataPedido) {
                 glbt_entidadsucursal es on en.entid = es.pentid and es.EntSucNumero >= 1 join
                 GlbT_EntidadSucursalContacto esc on esc.pEntSucId = es.EntSucId join
                 GlbT_EntidadContacto ec on ec.pEntId = en.entid and ec.EntConId = esc.pEntConId
-                where en.entrut = '${rutPedido}'`;
+                where en.entrut = :rutPedido`;
 
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { rutPedido } });
     // Si no hay resultados, el contacto no es válido
     if (result.length === 0) return false;
 
@@ -1019,9 +1020,9 @@ async function getCantidadContactos(dataPedido) {
     const sql = `select ec.EntConMail from
                 glbt_entidad en join 
                 GlbT_EntidadContacto ec on ec.pEntId = en.entid 
-                where en.entrut = '${rutPedido}'`;
+                where en.entrut = :rutPedido`;
 
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { rutPedido } });
     return result.length;
 }
 
@@ -1037,20 +1038,21 @@ async function getCantidadMonedas(dataPedido) {
         INNER JOIN GlbT_Monedas Mon ON Mon.MonedaId = PedDet.pMonedaId
         WHERE 
         Cab.UsuarioProceso = 'RPAADQ'
-        AND PedCab.pEmpId = ${dataPedido.empId}
-        AND PedCab.PedidoMaterialId = ${dataPedido.nroPedido}
+        AND PedCab.pEmpId = :empId
+        AND PedCab.PedidoMaterialId = :nroPedido
 `;
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { empId: dataPedido.empId, nroPedido: dataPedido.nroPedido } });
     console.log(result[0]);
     return result[0].cantidadMonedas;
 }
 
 async function getCorrelativo(dataPedido) {
-    const sql = `Exec pRpaValidaCorrelativoOC ${dataPedido.empId}, 0, 0 `;
-    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT });
+    const sql = `Exec pRpaValidaCorrelativoOC :empId, 0, 0 `;
+    const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { empId: dataPedido.empId } });
     return result[0].correlativo;
 }
 
 
 exports.RpaPedidoRoutes = router;
 exports.reprogramaRpaPedidos = reprograma;
+exports.getCantidadMonedas = getCantidadMonedas;

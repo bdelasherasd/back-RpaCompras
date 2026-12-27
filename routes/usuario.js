@@ -5,7 +5,9 @@ var usuario = require("../models/usuario");
 
 var sequelize = require("../models/sequelizeConnection");
 const showLog = require("../middleware/showLog");
+const { soloAdmin } = require("../middleware/sesion");
 const bcrypt = require("bcrypt");
+const crypto = require("crypto");
 var nodemailer = require("nodemailer");
 const CryptoJS = require("crypto-js");
 const { error } = require("selenium-webdriver");
@@ -31,10 +33,10 @@ router.options("*", async function (req, res) {
 });
 
 //lee todos los usuarios
-router.get("/listUsers", cors(), async function (req, res) {
+router.get("/listUsers", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let sql = "";
-  sql += "select * from usuarios";
+  sql += "select idUsuario, nombre, username, email, idBuk, idArea, idVendedor from usuarios";
   try {
     let data = await sequelize.query(sql);
     data = data[0];
@@ -45,13 +47,13 @@ router.get("/listUsers", cors(), async function (req, res) {
   }
 });
 
-router.get("/getUser/:id", cors(), async function (req, res) {
+router.get("/getUser/:id", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let id = req.params.id;
   let sql = "";
-  sql += "select * from usuarios where idUsuario=" + id;
+  sql += "select idUsuario, nombre, username, email, idBuk, idArea, idVendedor from usuarios where idUsuario=:id";
   try {
-    let data = await sequelize.query(sql);
+    let data = await sequelize.query(sql, { replacements: { id } });
     data = data[0];
     if (data.length > 0) {
       data = data[0];
@@ -64,13 +66,13 @@ router.get("/getUser/:id", cors(), async function (req, res) {
   }
 });
 
-router.get("/getUserByMail/:email", cors(), async function (req, res) {
+router.get("/getUserByMail/:email", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let email = req.params.email;
   let sql = "";
-  sql += "select * from usuarios where email='" + email + "'";
+  sql += "select idUsuario, nombre, username, email, idBuk, idArea, idVendedor from usuarios where email=:email";
   try {
-    let data = await sequelize.query(sql);
+    let data = await sequelize.query(sql, { replacements: { email } });
     data = data[0];
     if (data.length > 0) {
       data = data[0];
@@ -84,7 +86,7 @@ router.get("/getUserByMail/:email", cors(), async function (req, res) {
 });
 
 
-router.get("/getidFirstUser", cors(), async function (req, res) {
+router.get("/getidFirstUser", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let id = req.params.id;
   let sql = "";
@@ -103,7 +105,7 @@ router.get("/getidFirstUser", cors(), async function (req, res) {
   }
 });
 
-router.post("/newUser", cors(), async function (req, res) {
+router.post("/newUser", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let datos = {
     nombre: req.sanitize(req.body.nombre),
@@ -122,10 +124,10 @@ router.post("/newUser", cors(), async function (req, res) {
   }
 });
 
-router.post("/updateUser", cors(), async function (req, res) {
+router.post("/updateUser", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let datos = {};
-  if (req.body.password.length > 0) {
+  if (req.body.password?.length > 0) {
     datos = {
       nombre: req.sanitize(req.body.nombre),
       username: req.sanitize(req.body.username),
@@ -156,9 +158,9 @@ router.post("/updateUser", cors(), async function (req, res) {
 
 const existeUsuario = async (email) => {
   let sql = "";
-  sql += "select * from usuarios where email='" + email + "'";
+  sql += "select idUsuario from usuarios where email=:email";
   try {
-    let data = await sequelize.query(sql);
+    let data = await sequelize.query(sql, { replacements: { email } });
     data = data[0];
     if (data.length > 0) {
       return true;
@@ -170,51 +172,70 @@ const existeUsuario = async (email) => {
   }
 };
 
-router.post("/login", cors(), async function (req, res) {
-  const bytes = CryptoJS.AES.decrypt(req.body.data, "ZP7777");
-  const decryptedData = JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
+// Pantallas que están en "aplicacions" y que el usuario no tiene en "privilegios".
+const getRutasBloqueadas = async (idUsuario) => {
+  const sql = `select a.ruta from aplicacions a
+               where not exists (select 1 from privilegios p
+                                 join aplicacions a2 on a2.idAplicacion = p.idAplicacion
+                                 where p.idUsuario = :idUsuario and a2.ruta = a.ruta)`;
+  const data = await sequelize.query(sql, { replacements: { idUsuario } });
+  return data[0].map((e) => e.ruta);
+};
 
-  let email = req.sanitize(decryptedData.email);
-  let password = req.sanitize(decryptedData.password);
-  let sql = "";
-  sql += "select u.*, isnull(r.tipousuario,'general') tipousuario from usuarios u " +
-    " left join responsables r on r.mail = u.email " +
-    "   where u.email='" + email + "'";
+router.post("/login", cors(), async function (req, res) {
   try {
-    let data = await sequelize.query(sql);
-    data = data[0];
-    if (data.length > 0) {
-      data = data[0];
-      bcrypt.compare(password, data.password, function (err, result) {
-        if (result) {
-          console.log(
-            "Logeado: ",
-            email,
-            new Date().toLocaleString("es-ES", { timeZone: timezone }),
-          );
-          data["error"] = false;
-          res.send(data);
-        } else {
-          res.send({
-            username: false,
-            error: "Usuario o contraseña incorrectos",
-          });
-        }
-      });
-    } else {
-      res.send({ username: false, error: "Usuario o contraseña incorrectos" });
+    const bytes = CryptoJS.AES.decrypt(req.body.data, "ZP7777");
+    const decryptedData = JSON.parse(bytes.toString(CryptoJS.enc.Utf8));
+
+    let email = req.sanitize(decryptedData.email);
+    let password = req.sanitize(decryptedData.password);
+    let sql = "";
+    sql += "select u.*, isnull(r.tipousuario,'general') tipousuario from usuarios u " +
+      " left join responsables r on r.mail = u.email " +
+      "   where u.email=:email";
+    let data = await sequelize.query(sql, { replacements: { email } });
+    data = data[0][0];
+
+    if (!data || !(await bcrypt.compare(password, data.password))) {
+      return res.send({ username: false, error: "Usuario o contraseña incorrectos" });
     }
+
+    delete data.password;
+    const rutasBloqueadas = await getRutasBloqueadas(data.idUsuario);
+    // Sesión nueva en cada inicio, para no reutilizar una anterior.
+    req.session.regenerate(function (err) {
+      if (err) {
+        console.log(err.message);
+        return res.status(500).send({ username: false, error: "No se pudo iniciar sesión" });
+      }
+      req.session.usuario = {
+        idUsuario: data.idUsuario,
+        username: data.username,
+        email: data.email,
+        rutasBloqueadas,
+      };
+      console.log(
+        "Logeado: ",
+        email,
+        new Date().toLocaleString("es-ES", { timeZone: timezone }),
+      );
+      data["error"] = false;
+      res.send(data);
+    });
   } catch (error) {
     console.log(error.message);
+    res.status(500).send({ username: false, error: "No se pudo iniciar sesión" });
   }
 });
 
 router.post("/logout", cors(), async function (req, res) {
   showLog(req, res);
-  res.send({ username: false, email: false, error: false });
+  req.session.destroy(() => {
+    res.send({ username: false, email: false, error: false });
+  });
 });
 
-router.post("/register", cors(), async function (req, res) {
+router.post("/register", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   const saltRounds = 10;
   bcrypt.hash(
@@ -242,25 +263,59 @@ router.post("/register", cors(), async function (req, res) {
   );
 });
 
-router.get("/recoverGetCodigo/:email", cors(), async function (req, res) {
-  let datos = {
-    email: req.sanitize(req.params.email),
-  };
+// Códigos para recuperar la contraseña, por email. Solo existen en el servidor.
+// shortcut: en memoria, pasar a una tabla si el back corre en más de un proceso.
+const codigos = new Map();
+const VIGENCIA_CODIGO = 10 * 60 * 1000;
+const MAX_INTENTOS = 5;
+const MAX_CODIGOS_POR_HORA = 3;
 
-  if (await existeUsuario(datos.email)) {
-    let codigo = Math.floor(Math.random() * 900000) + 100000;
-    await enviaCorreo(
-      datos.email,
-      "Recuperar contraseña",
-      "<h1>Codigo de verificacion</h1><p>Codigo: " +
-      codigo +
-      "</p><p>Este codigo es valido por 10 minutos</p>",
-    );
-    res.send({ error: false, codigo: codigo });
-  } else {
-    res.send({ error: true, mensaje: "No hay usuario asociado a este correo" });
+router.get("/recoverGetCodigo/:email", cors(), async function (req, res) {
+  try {
+    const email = req.sanitize(req.params.email).trim().toLowerCase();
+
+    if (await existeUsuario(email)) {
+      const unaHoraAtras = Date.now() - 60 * 60 * 1000;
+      const envios = (codigos.get(email)?.envios || []).filter((e) => e > unaHoraAtras);
+      if (envios.length < MAX_CODIGOS_POR_HORA) {
+        const codigo = String(crypto.randomInt(100000, 1000000));
+        codigos.set(email, {
+          codigo,
+          vence: Date.now() + VIGENCIA_CODIGO,
+          intentos: 0,
+          envios: [...envios, Date.now()],
+        });
+        // Sin await: la demora del correo revelaría si el usuario existe.
+        enviaCorreo(
+          email,
+          "Recuperar contraseña",
+          "<h1>Codigo de verificacion</h1><p>Codigo: " +
+          codigo +
+          "</p><p>Este codigo es valido por 10 minutos</p>",
+        ).catch((err) => {
+          console.log("No se pudo enviar el código:", err.message);
+          // El correo no salió: no cuenta para el límite por hora.
+          codigos.set(email, { envios });
+        });
+      }
+    }
+    // Misma respuesta exista o no el usuario.
+    res.send({ error: false });
+  } catch (error) {
+    console.log(error.message);
+    res.status(500).send({ error: true, mensaje: "No se pudo solicitar el código" });
   }
 });
+
+// Valida el código y lo consume: sirve una sola vez.
+const usarCodigo = (email, codigo) => {
+  const guardado = codigos.get(email);
+  if (!guardado?.codigo || Date.now() > guardado.vence) return false;
+  guardado.intentos += 1;
+  const correcto = guardado.codigo === String(codigo);
+  if (correcto || guardado.intentos >= MAX_INTENTOS) guardado.codigo = null;
+  return correcto;
+};
 
 var mailServer = process.env.MAIL_SERVER;
 var mailUsu = process.env.MAIL_USUARIO;
@@ -305,24 +360,32 @@ var enviaCorreo = function (destinatarios, asunto, texto) {
 };
 
 router.post("/recoverUpdatePassword", cors(), async function (req, res) {
-  let datos = {
-    email: req.sanitize(req.body.email),
-    password: req.sanitize(req.body.password),
-  };
-  datos.password = bcrypt.hashSync(datos.password, 10);
-  let sql = "";
-  sql += "update usuarios set password='" + datos.password + "'";
-  sql += " where email='" + datos.email + "'";
   try {
-    let result = await sequelize.query(sql);
-    result["error"] = false;
-    res.send(result);
+    const email = String(req.sanitize(req.body.email) ?? "").trim().toLowerCase();
+    const password = req.sanitize(req.body.password);
+    if (typeof password !== "string" || password.trim().length < 6) {
+      return res
+        .status(400)
+        .send({ error: true, mensaje: "La contraseña debe tener al menos 6 caracteres" });
+    }
+    if (!usarCodigo(email, req.body.codigo)) {
+      return res.status(400).send({
+        error: true,
+        codigoInvalido: true,
+        mensaje: "Código incorrecto o vencido. Revíselo o solicite uno nuevo.",
+      });
+    }
+    await sequelize.query("update usuarios set password=:password where email=:email", {
+      replacements: { password: await bcrypt.hash(password, 10), email },
+    });
+    res.send({ error: false });
   } catch (error) {
     console.log(error.message);
+    res.status(500).send({ error: true, mensaje: "No se pudo cambiar la contraseña" });
   }
 });
 
-router.get("/getUsuarioFuncion/:idfuncion", cors(), async function (req, res) {
+router.get("/getUsuarioFuncion/:idfuncion", cors(), soloAdmin, async function (req, res) {
   let datos = {
     idfuncion: req.sanitize(req.params.idfuncion),
   };
@@ -330,9 +393,9 @@ router.get("/getUsuarioFuncion/:idfuncion", cors(), async function (req, res) {
   let sql = "";
   sql += "select u.idUsuario, u.email from usuarios u ";
   sql += "inner join satsdt_usuarioFunciones uf on uf.idUsuario=u.idUsuario ";
-  sql += "where uf.idfuncion=" + datos.idfuncion;
+  sql += "where uf.idfuncion=:idfuncion";
   try {
-    let data = await sequelize.query(sql);
+    let data = await sequelize.query(sql, { replacements: { idfuncion: datos.idfuncion } });
     data = data[0];
     res.send(data);
   } catch (error) {
@@ -340,7 +403,7 @@ router.get("/getUsuarioFuncion/:idfuncion", cors(), async function (req, res) {
   }
 });
 
-router.post("/addUsuarioFuncion", cors(), async function (req, res) {
+router.post("/addUsuarioFuncion", cors(), soloAdmin, async function (req, res) {
   let datos = {
     idUsuario: req.sanitize(req.body.idUsuario),
     idFuncion: req.sanitize(req.body.idFuncion),
@@ -371,7 +434,7 @@ router.post("/addUsuarioFuncion", cors(), async function (req, res) {
   }
 });
 
-router.post("/deleteUsuarioFuncion", cors(), async function (req, res) {
+router.post("/deleteUsuarioFuncion", cors(), soloAdmin, async function (req, res) {
   let datos = {
     idUsuario: req.sanitize(req.body.idUsuario),
     idFuncion: req.sanitize(req.body.idFuncion),
@@ -393,7 +456,7 @@ router.post("/deleteUsuarioFuncion", cors(), async function (req, res) {
   }
 });
 
-router.get("/getUsuarios", cors(), async function (req, res) {
+router.get("/getUsuarios", cors(), soloAdmin, async function (req, res) {
   let datos = {
     idfuncion: req.sanitize(req.params.idfuncion),
   };

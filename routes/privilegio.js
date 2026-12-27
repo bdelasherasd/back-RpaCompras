@@ -4,6 +4,7 @@ var cors = require("cors");
 var usuario = require("../models/aplicacion");
 var sequelize = require("../models/sequelizeConnection");
 const showLog = require("../middleware/showLog");
+const { esAdmin, soloAdmin } = require("../middleware/sesion");
 const privilegio = require("../models/privilegio");
 require("dotenv").config({ path: "variables.env" });
 
@@ -23,7 +24,7 @@ router.options("*", async function (req, res) {
   res.send();
 });
 
-router.get("/listPrivilegios/:idUsuario", cors(), async function (req, res) {
+router.get("/listPrivilegios/:idUsuario", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let sql = "";
 
@@ -37,12 +38,14 @@ router.get("/listPrivilegios/:idUsuario", cors(), async function (req, res) {
   sql += "isnull(c.idUsuario, 0) idUsuario ";
   sql += "from aplicacions a left join    ";
   sql += "privilegios b on a.idAplicacion = b.idAplicacion  ";
-  sql += "and b.idUsuario = " + req.params.idUsuario + " left join    ";
+  sql += "and b.idUsuario = :idUsuario left join    ";
   sql += "usuarios c on b.idUsuario = c.idUsuario  ";
 
   try {
     if (req.params.idUsuario != 0) {
-      let data = await sequelize.query(sql);
+      let data = await sequelize.query(sql, {
+        replacements: { idUsuario: req.params.idUsuario },
+      });
       data = data[0];
       //res.status(200).json({data})
       res.send(data);
@@ -56,17 +59,23 @@ router.get("/listPrivilegios/:idUsuario", cors(), async function (req, res) {
 
 router.get("/getRutasPermitidas/:idUsuario", cors(), async function (req, res) {
   showLog(req, res);
+  const { usuario } = req.session;
+  if (!esAdmin(usuario) && req.params.idUsuario != usuario.idUsuario) {
+    return res.status(403).send({ ok: false, error: "No tiene permisos para esta acción" });
+  }
   let sql = "";
 
   sql += "SELECT a.ruta  ";
   sql += "from aplicacions a left join    ";
   sql += "privilegios b on a.idAplicacion = b.idAplicacion  ";
-  sql += "and b.idUsuario = " + req.params.idUsuario + " join    ";
+  sql += "and b.idUsuario = :idUsuario join    ";
   sql += "usuarios c on b.idUsuario = c.idUsuario  ";
 
   try {
     if (req.params.idUsuario != 0) {
-      let data = await sequelize.query(sql);
+      let data = await sequelize.query(sql, {
+        replacements: { idUsuario: req.params.idUsuario },
+      });
       data = data[0];
       //res.status(200).json({data})
       res.send(data);
@@ -78,7 +87,7 @@ router.get("/getRutasPermitidas/:idUsuario", cors(), async function (req, res) {
   }
 });
 
-router.post("/newPrivilegio", cors(), async function (req, res) {
+router.post("/newPrivilegio", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let datos = {
     descripcion: req.sanitize(req.body.descripcion),
@@ -93,7 +102,7 @@ router.post("/newPrivilegio", cors(), async function (req, res) {
   }
 });
 
-router.post("/updatePrivilegio", cors(), async function (req, res) {
+router.post("/updatePrivilegio", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let idUsuario = req.sanitize(req.body.idUsuario);
   let aplicaciones = req.body.aplicaciones;
@@ -115,7 +124,7 @@ router.post("/updatePrivilegio", cors(), async function (req, res) {
   }
 });
 
-router.post("/deletePrivilegio", cors(), async function (req, res) {
+router.post("/deletePrivilegio", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let id = req.sanitize(req.body.idPrivilegio);
   try {

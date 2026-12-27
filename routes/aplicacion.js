@@ -4,6 +4,7 @@ var cors = require("cors");
 var usuario = require("../models/aplicacion");
 var sequelize = require("../models/sequelizeConnection");
 const showLog = require("../middleware/showLog");
+const { soloAdmin } = require("../middleware/sesion");
 const aplicacion = require("../models/aplicacion");
 require("dotenv").config({ path: "variables.env" });
 
@@ -37,13 +38,13 @@ router.get("/listAplicaciones", cors(), async function (req, res) {
   }
 });
 
-router.get("/getAplicacion/:id", cors(), async function (req, res) {
+router.get("/getAplicacion/:id", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let id = req.params.id;
   let sql = "";
-  sql += "select * from aplicacions where idAplicacion=" + id;
+  sql += "select * from aplicacions where idAplicacion=:id";
   try {
-    let data = await sequelize.query(sql);
+    let data = await sequelize.query(sql, { replacements: { id } });
     data = data[0];
     if (data.length > 0) {
       data = data[0];
@@ -56,7 +57,7 @@ router.get("/getAplicacion/:id", cors(), async function (req, res) {
   }
 });
 
-router.post("/newAplicacion", cors(), async function (req, res) {
+router.post("/newAplicacion", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let datos = {
     descripcion: req.sanitize(req.body.descripcion),
@@ -71,7 +72,7 @@ router.post("/newAplicacion", cors(), async function (req, res) {
   }
 });
 
-router.post("/updateAplicacion", cors(), async function (req, res) {
+router.post("/updateAplicacion", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let datos = {
     descripcion: req.sanitize(req.body.descripcion),
@@ -89,7 +90,7 @@ router.post("/updateAplicacion", cors(), async function (req, res) {
   }
 });
 
-router.post("/deleteAplicacion", cors(), async function (req, res) {
+router.post("/deleteAplicacion", cors(), soloAdmin, async function (req, res) {
   showLog(req, res);
   let id = req.sanitize(req.body.idAplicacion);
   try {

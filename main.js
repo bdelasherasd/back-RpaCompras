@@ -1,5 +1,6 @@
 var express = require("express");
 const path = require("path");
+const crypto = require("crypto");
 
 require("dotenv").config({ path: "variables.env" });
 var expressSanitizer = require("express-sanitizer");
@@ -9,13 +10,18 @@ var app = express();
 app.set("trust proxy", 1); // trust first proxy
 app.use(
   require("express-session")({
-    secret: "zp7777",
+    // Clave nueva en cada arranque: las sesiones viven en memoria y se pierden
+    // igual al reiniciar.
+    // shortcut: sesiones en memoria, usar un almacén compartido si el back corre en más de un proceso.
+    secret: crypto.randomBytes(32).toString("hex"),
     resave: false,
     saveUninitialized: false,
+    rolling: true,
+    cookie: { httpOnly: true, sameSite: "strict", secure: "auto", maxAge: 8 * 60 * 60 * 1000 },
   }),
 );
 app.use(expressSanitizer());
-app.use(express.json({ limit: "100mb" }));
+app.use(express.json({ limit: "1mb" }));
 
 const compression = require('compression');
 app.use(compression());
@@ -35,31 +41,34 @@ var sequelizeFin700 = require("./models/sequelizeFin700");
 
 var task = require("./models/task");
 
+const { exigirSesion } = require("./middleware/sesion");
+
+// En /usuario cada ruta define su acceso, porque el login y la recuperación de clave son públicos.
 var usuarioRoutes = require("./routes/usuario");
 app.use("/usuario", usuarioRoutes);
 
 var aplicacionRoutes = require("./routes/aplicacion");
-app.use("/aplicacion", aplicacionRoutes);
+app.use("/aplicacion", exigirSesion, aplicacionRoutes);
 
 var privilegioRoutes = require("./routes/privilegio");
-app.use("/privilegio", privilegioRoutes);
+app.use("/privilegio", exigirSesion, privilegioRoutes);
 
 
 var { RpaPedidoRoutes, reprogramaRpaPedidos } = require("./routes/rpaPedidos");
-app.use("/rpaPedidos", RpaPedidoRoutes);
+app.use("/rpaPedidos", exigirSesion, RpaPedidoRoutes);
 
 var rpaOrdenCompraRoutes = require("./routes/rpaOrdenCompra");
-app.use("/rpaOrdenCompra", rpaOrdenCompraRoutes);
+app.use("/rpaOrdenCompra", exigirSesion, rpaOrdenCompraRoutes);
 
 var cargaCombustiblesRoutes = require("./routes/cargaCombustibles");
-app.use("/cargaCombustibles", cargaCombustiblesRoutes);
+app.use("/cargaCombustibles", exigirSesion, cargaCombustiblesRoutes);
 
 var generadorOCRoutes = require("./routes/generadorOC");
-app.use("/generadorOC", generadorOCRoutes);
+app.use("/generadorOC", exigirSesion, generadorOCRoutes);
 
 app.use(express.static(path.join(__dirname, "../front/dist")));
 
-app.use("/pdfs", express.static(path.join(__dirname, "./pdf")));
+app.use("/pdfs", exigirSesion, express.static(path.join(__dirname, "./pdf")));
 
 // Para cualquier otra ruta que no sea /api, devolver index.html
 app.get("*", (req, res) => {

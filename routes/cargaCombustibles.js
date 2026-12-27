@@ -5,6 +5,7 @@ const multer = require("multer");
 const path = require("path");
 var rpaCombustibles = require("../models/rpaCombustibles");
 const showLog = require("../middleware/showLog");
+const { permiso } = require("../middleware/sesion");
 const XLSX = require("xlsx");
 const fs = require("fs");
 const { ok } = require("assert");
@@ -34,11 +35,24 @@ const storage = multer.diskStorage({
     filename: (_, file, cb) =>
         cb(null, Date.now() + path.extname(file.originalname)),
 });
-const upload = multer({ storage });
+// Solo Excel y hasta 10 MB.
+const upload = multer({
+    storage,
+    limits: { fileSize: 10 * 1024 * 1024 },
+    fileFilter: (_, file, cb) => {
+        const esExcel = [".xlsx", ".xls"].includes(path.extname(file.originalname).toLowerCase());
+        cb(esExcel ? null : new Error("Solo se aceptan archivos .xlsx o .xls"), esExcel);
+    },
+});
+
+// Los datos de la planilla van siempre como parámetros, nunca dentro del SQL.
+const consultaFin700 = (sql, replacements) =>
+    sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT, replacements });
 
 router.post(
     "/upload",
     cors(),
+    permiso("combustibles"),
     upload.single("file"),
     async function (req, res) {
         showLog(req, res);
@@ -53,6 +67,11 @@ router.post(
     }
 );
 
+// xlsx 0.20 entrega los saltos de línea de los encabezados como \n, y este archivo los
+// busca como \r\n ("Forma Pago\r\n(Numero de cod)").
+const conEncabezadosCRLF = (row) =>
+    Object.fromEntries(Object.entries(row).map(([k, v]) => [k.replace(/\r?\n/g, "\r\n"), v]));
+
 async function processExcel(filePath) {
     const workbook = XLSX.readFile(filePath);
     const sheetName = workbook.SheetNames[0];
@@ -63,7 +82,7 @@ async function processExcel(filePath) {
     const jsonData2 = XLSX.utils.sheet_to_json(worksheet, {
         range: 1,       // Ajusta esto según dónde esté tu cabecera (0, 1, 2...)
         defval: ""      // Hace que las celdas vacías se devuelvan como "" en lugar de ser ignoradas
-    });
+    }).map(conEncabezadosCRLF);
     if (jsonData2.length === 0) {
         throw new Error("El archivo Excel está vacío");
     }
@@ -158,9 +177,9 @@ const validaTipoProyecto = async (tipoProyecto, rowCount, fieldName) => {
 
     const sql = `SELECT tprid
                  FROM GlbT_TiposProyectos
-                 WHERE tprid = ${tipoProyecto}`;
+                 WHERE tprid = :tipoProyecto`;
 
-    const tipoProyectoResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const tipoProyectoResult = await consultaFin700(sql, { tipoProyecto: Number(tipoProyecto) });
     if (!tipoProyectoResult || tipoProyectoResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró el tipo de proyecto '${tipoProyecto}'\r\n` });
     }
@@ -179,9 +198,9 @@ const validaBodega = async (bodega, rowCount, fieldName) => {
     }
 
     const sql = `select BodegaId from ExiT_Bodegas 
-                  where BodegaCod=${bodega}`;
+                  where BodegaCod=:bodega`;
 
-    const bodegaResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const bodegaResult = await consultaFin700(sql, { bodega: Number(bodega) });
     if (!bodegaResult || bodegaResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró la bodega con código '${bodega}'\r\n` });
     }
@@ -201,9 +220,9 @@ const validaEmpresa = async (empresa, rowCount, fieldName) => {
     }
     const sql = `SELECT empId 
             FROM GlbT_Empresas 
-            WHERE empid = ${empresa}`;
+            WHERE empid = :empresa`;
 
-    const empresaResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const empresaResult = await consultaFin700(sql, { empresa: Number(empresa) });
     if (!empresaResult || empresaResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró la empresa '${empresa}'\r\n` });
     }
@@ -222,9 +241,9 @@ const validaFormaPago = async (formaPago, rowCount, fieldName) => {
     }
     const sql = `SELECT FormaPagoId
                  FROM Glbt_FormaPago
-                 WHERE FormaPagoId = ${formaPago}`;
+                 WHERE FormaPagoId = :formaPago`;
 
-    const formaPagoResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const formaPagoResult = await consultaFin700(sql, { formaPago: Number(formaPago) });
     if (!formaPagoResult || formaPagoResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró la forma de pago '${formaPago}'\r\n` });
     }
@@ -239,9 +258,9 @@ const validaCentroConsumo = async (centroConsumo, rowCount, fieldName) => {
     const sql = `SELECT CConsumoCod,
                   CConsumoDes
             FROM ExiT_CentroConsumo
-            WHERE CConsumoCod = '${centroConsumo}'`;
+            WHERE CConsumoCod = :centroConsumo`;
 
-    const centroConsumoExiTResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const centroConsumoExiTResult = await consultaFin700(sql, { centroConsumo: String(centroConsumo) });
     if (!centroConsumoExiTResult || centroConsumoExiTResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró el centro de consumo '${centroConsumo}'\r\n` });
     }
@@ -271,9 +290,9 @@ const validaRutProveedor = async (rutProveedor, rowCount, fieldName) => {
 
     const sql = `SELECT EntId 
             FROM GlbT_Entidad
-            WHERE EntRut = '${rutProveedor}'`;
+            WHERE EntRut = :rutProveedor`;
 
-    const proveedorResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const proveedorResult = await consultaFin700(sql, { rutProveedor });
     if (!proveedorResult || proveedorResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró el proveedor con RUT '${rutProveedor}'\r\n` });
     }
@@ -288,10 +307,10 @@ const validaCodigoIE = async (codigoIE, rowCount, fieldName) => {
 
     const sql = `SELECT ImpuestoPorc 
             FROM LogT_Impuestos 
-            WHERE ImpuestoId = ${codigoIE}
+            WHERE ImpuestoId = :codigoIE
               AND FechaVigencia >= getdate()`;
 
-    const impuestoResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const impuestoResult = await consultaFin700(sql, { codigoIE: Number(codigoIE) });
     if (!impuestoResult || impuestoResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró impuesto vigente para Código IE ${codigoIE}\r\n` });
     }
@@ -305,10 +324,10 @@ const validaFechaProceso = async (empresa, fechaProceso, rowCount, fieldName) =>
     fechaProceso = excelDateToString(fechaProceso);
     const sql = `SELECT TOP 1 Perid
                  FROM GlbT_Periodos
-                 WHERE PerFecInicio <= '${fechaProceso}'
-                   AND PerFecTermino >= '${fechaProceso}'
-                   AND pEmpid = ${empresa}`;
-    const periodo = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+                 WHERE PerFecInicio <= :fechaProceso
+                   AND PerFecTermino >= :fechaProceso
+                   AND pEmpid = :empresa`;
+    const periodo = await consultaFin700(sql, { fechaProceso, empresa: Number(empresa) || 0 });
     if (!periodo || periodo.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró un período válido para la fecha de proceso '${fechaProceso}'\r\n` });
         return;
@@ -328,10 +347,10 @@ const validaFechaProceso = async (empresa, fechaProceso, rowCount, fieldName) =>
             ,[Fec_Ult_Modif_Reg]
             ,[Id_Usuario_Ult_Modif_Reg]
         FROM [fin700].[dbo].[LogT_Correlativos] 
-        WHERE pempid = ${empresa}
+        WHERE pempid = :empresa
         AND Id_Funcionalidad='ADQOPEOCOMPRA'
-        AND PERID = ${perid}`;
-    const correlativos = await sequelizeFin700.query(sql2, { type: sequelizeFin700.QueryTypes.SELECT });
+        AND PERID = :perid`;
+    const correlativos = await consultaFin700(sql2, { empresa: Number(empresa) || 0, perid });
     if (!correlativos || correlativos.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontraron correlativos válidos para la empresa '${empresa}' y el período '${perid}'\r\n` });
     }
@@ -352,11 +371,14 @@ const validaNumeroProyecto = async (tipoProyecto, numeroProyecto, rowCount, fiel
 
     const sql = `SELECT PryId
                  FROM GlbT_Proyectos
-                 WHERE pTprId = ${tipoProyecto}
-                   AND PryNumero = ${numeroProyecto}`;
+                 WHERE pTprId = :tipoProyecto
+                   AND PryNumero = :numeroProyecto`;
 
 
-    const numeroProyectoResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const numeroProyectoResult = await consultaFin700(sql, {
+        tipoProyecto: Number(tipoProyecto) || 0,
+        numeroProyecto: Number(numeroProyecto),
+    });
     if (!numeroProyectoResult || numeroProyectoResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró el número de proyecto '${numeroProyecto}' para el tipo de proyecto '${tipoProyecto}'\r\n` });
     }
@@ -370,9 +392,9 @@ const validaTipoDocumento = async (tipoDocumento, rowCount, fieldName) => {
 
     const sql = `SELECT TdoId
                  FROM GlbT_Documentos
-                 WHERE TdoId = ${tipoDocumento}`;
+                 WHERE TdoId = :tipoDocumento`;
 
-    const tipoDocumentoResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const tipoDocumentoResult = await consultaFin700(sql, { tipoDocumento: Number(tipoDocumento) });
     if (!tipoDocumentoResult || tipoDocumentoResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró el tipo de documento '${tipoDocumento}'\r\n` });
     }
@@ -385,9 +407,9 @@ const validaProducto = async (codigo, rowCount, fieldName) => {
     }
 
     const sql = `select productoid from ExiT_Productos
-                  where productocod = '${codigo}'`;
+                  where productocod = :codigo`;
 
-    const productoResult = await sequelizeFin700.query(sql, { type: sequelizeFin700.QueryTypes.SELECT });
+    const productoResult = await consultaFin700(sql, { codigo: String(codigo) });
     if (!productoResult || productoResult.length === 0) {
         errores.push({ row: rowCount, field: fieldName, message: `No se encontró el producto con código '${codigo}'\r\n` });
     }
@@ -537,5 +559,11 @@ async function validaEncabezados(row) {
         errores.push("Falta el encabezado N° OC");
     } return errores.join(", ");
 }
+
+// Archivo rechazado por formato o tamaño.
+router.use((err, req, res, next) => {
+    const error = err.code === "LIMIT_FILE_SIZE" ? "El archivo supera los 10 MB" : err.message;
+    res.status(400).send({ error, errores: [], ok: false });
+});
 
 module.exports = router;
