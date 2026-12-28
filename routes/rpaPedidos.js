@@ -93,20 +93,6 @@ router.post("/agendaCron", cors(), permiso("ejecutor-rpa", "combustibles"), asyn
 
     //Si nroPedido=0 se procesan todos los pedidos
 
-    let t;
-    try {
-        t = await sequelize.transaction();
-        await rpaHorario.destroy({ truncate: true });
-        await rpaHorario.create({
-            frecuencia: frecuencia,
-            horario: horario
-        });
-        await t.commit();
-    } catch (error) {
-        await t.rollback();
-        console.log(error);
-    }
-
     let diaCron = "";
     if (frecuencia == 'TODOS LOS DIAS') {
         diaCron = "0-6";
@@ -120,7 +106,7 @@ router.post("/agendaCron", cors(), permiso("ejecutor-rpa", "combustibles"), asyn
     else if (frecuencia == 'MARTES') {
         diaCron = "2";
     }
-    else if (frecuencia == 'MIÉRCOLES') {
+    else if (frecuencia == 'MIERCOLES' || frecuencia == 'MIÉRCOLES') {
         diaCron = "3";
     }
     else if (frecuencia == 'JUEVES') {
@@ -149,9 +135,10 @@ router.post("/agendaCron", cors(), permiso("ejecutor-rpa", "combustibles"), asyn
     }
 
 
+    let job;
     try {
         let cronTime = minuto + ' ' + hora + ' * * ' + diaCron
-        var job = cron.schedule(cronTime, async function () {
+        job = cron.schedule(cronTime, async function () {
             console.log('Inicio Ejecución Programada RPA Pedidos' + hora + ':' + minuto + '/' + diaCron);
             await procesaData(taskdata.nroPedido);
         }, {
@@ -163,17 +150,23 @@ router.post("/agendaCron", cors(), permiso("ejecutor-rpa", "combustibles"), asyn
             hora: hora, minuto: minuto,
             taskdata: JSON.stringify(taskdata), res: '', username: 'admin'
         }
-        task.destroy({ where: { aplicacion: 'APIPedidos' } });
-        task.create(item)
-            .then(datanew => {
-                global.tjobs.push({ id: datanew.idTask, job: job });
-                console.log('tarea guardada');
-            })
-            .catch(err => {
-                console.log(err);
-            });
+        // Todo o nada: lo que muestra la pantalla y lo que se carga al reiniciar no pueden diferir.
+        const datanew = await sequelize.transaction(async (transaction) => {
+            await rpaHorario.destroy({ truncate: true, transaction });
+            await rpaHorario.create({
+                frecuencia: frecuencia,
+                horario: horario
+            }, { transaction });
+            await task.destroy({ where: { aplicacion: 'APIPedidos' }, transaction });
+            return task.create(item, { transaction });
+        });
+        console.log('tarea guardada');
+        // Solo queda activo el último horario guardado.
+        global.tjobs.forEach((t) => t.job.stop());
+        global.tjobs = [{ id: datanew.idTask, job: job }];
         res.status(200).json({ message: "Task scheduled successfully" });
     } catch (error) {
+        if (job) job.stop(); // sigue el horario anterior
         console.log(error.message);
         res.status(500).json({ error: "Internal Server Error" });
     }
@@ -182,7 +175,7 @@ router.post("/agendaCron", cors(), permiso("ejecutor-rpa", "combustibles"), asyn
 var reprograma = function (taskdata, idTask) {
     var job = cron.schedule(
         taskdata.minuto + " " + taskdata.hora + " * * " + taskdata.dia,
-        function () {
+        async function () {
             console.log(
                 "Inicio Ejecución Programada RPA " +
                 taskdata.hora +
@@ -191,7 +184,7 @@ var reprograma = function (taskdata, idTask) {
                 " / " +
                 taskdata.dia
             );
-            procesaData(taskdata.nroPedido);
+            await procesaData(taskdata.nroPedido);
         },
         {
             scheduled: true,
@@ -263,18 +256,26 @@ const procesaData = async (nroPedido) => {
     procesandoPedidos = true;
 
     //nroPedido = 1644900;
-    let NroDePedidos = await getPedidos(nroPedido);
-    if (NroDePedidos.length === 0) {
-        console.log("No hay pedidos para procesar.");
+    let NroDePedidos;
+    try {
+        NroDePedidos = await getPedidos(nroPedido);
+        if (NroDePedidos.length === 0) {
+            console.log("No hay pedidos para procesar.");
+            procesandoPedidos = false;
+            return;
+        }
+
+
+        browser = await chromium.launch({ headless: false });
+        page = await browser.newPage();
+
+        await page.goto(urlfin700);
+    } catch (error) {
+        // Sin esto, el robot quedaría marcado como ocupado hasta reiniciar el servidor.
         procesandoPedidos = false;
-        return;
+        if (browser) await browser.close();
+        throw error;
     }
-
-
-    browser = await chromium.launch({ headless: false });
-    page = await browser.newPage();
-
-    await page.goto(urlfin700);
 
     try {
         await loginFin700();

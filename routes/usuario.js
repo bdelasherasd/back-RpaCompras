@@ -182,6 +182,27 @@ const getRutasBloqueadas = async (idUsuario) => {
   return data[0].map((e) => e.ruta);
 };
 
+// Contraseñas incorrectas seguidas, por usuario y equipo. Mismo límite que Login.jsx.
+// shortcut: en memoria, pasar a una tabla si el back corre en más de un proceso.
+const fallosLogin = new Map();
+const MAX_FALLOS_LOGIN = 5;
+const BLOQUEO_LOGIN = 15 * 60 * 1000;
+
+// remoteAddress y no req.ip: req.ip se puede falsear con X-Forwarded-For.
+const claveLogin = (req, email) => `${email.trim().toLowerCase()}|${req.socket.remoteAddress}`;
+
+// Cuenta el intento y devuelve 0, o los minutos que faltan si está bloqueado.
+const contarIntentoLogin = (clave) => {
+  const ahora = Date.now();
+  for (const [k, f] of fallosLogin) if (ahora >= f.vence) fallosLogin.delete(k);
+  const cantidad = fallosLogin.get(clave)?.cantidad || 0;
+  if (cantidad >= MAX_FALLOS_LOGIN) {
+    return Math.ceil((fallosLogin.get(clave).vence - ahora) / 60000);
+  }
+  fallosLogin.set(clave, { cantidad: cantidad + 1, vence: ahora + BLOQUEO_LOGIN });
+  return 0;
+};
+
 router.post("/login", cors(), async function (req, res) {
   try {
     const bytes = CryptoJS.AES.decrypt(req.body.data, "ZP7777");
@@ -196,10 +217,23 @@ router.post("/login", cors(), async function (req, res) {
     let data = await sequelize.query(sql, { replacements: { email } });
     data = data[0][0];
 
+    // El email de la base, para que escribirlo distinto no abra otra cuenta de intentos.
+    const clave = claveLogin(req, data?.email ?? email);
+    // Se cuenta antes de comparar, para que varios intentos a la vez no pasen el límite.
+    const minutos = contarIntentoLogin(clave);
+    if (minutos) {
+      return res.status(429).send({
+        username: false,
+        bloqueado: true,
+        error: `Demasiados intentos fallidos. Intenta de nuevo en ${minutos} minuto(s).`,
+      });
+    }
+
     if (!data || !(await bcrypt.compare(password, data.password))) {
       return res.send({ username: false, error: "Usuario o contraseña incorrectos" });
     }
 
+    fallosLogin.delete(clave);
     delete data.password;
     const rutasBloqueadas = await getRutasBloqueadas(data.idUsuario);
     // Sesión nueva en cada inicio, para no reutilizar una anterior.
@@ -378,6 +412,8 @@ router.post("/recoverUpdatePassword", cors(), async function (req, res) {
     await sequelize.query("update usuarios set password=:password where email=:email", {
       replacements: { password: await bcrypt.hash(password, 10), email },
     });
+    // Puede entrar enseguida con la nueva, desde cualquier equipo.
+    for (const k of fallosLogin.keys()) if (k.startsWith(`${email}|`)) fallosLogin.delete(k);
     res.send({ error: false });
   } catch (error) {
     console.log(error.message);

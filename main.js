@@ -8,6 +8,18 @@ var passport = require("passport");
 
 var app = express();
 app.set("trust proxy", 1); // trust first proxy
+app.disable("x-powered-by");
+// Cabeceras de seguridad. Sin HSTS ni upgrade-insecure-requests: el sitio funciona en HTTP.
+app.use((req, res, next) => {
+  res.set({
+    "Content-Security-Policy":
+      "script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "same-origin",
+  });
+  next();
+});
 app.use(
   require("express-session")({
     // Clave nueva en cada arranque: las sesiones viven en memoria y se pierden
@@ -115,11 +127,11 @@ var procesaTareas = async function () {
     clearTimeout(timeoutId);
     //console.log("Tareas cargadas:", data.length);
 
-    data.forEach((e) => {
-      if (e.aplicacion === "RpaPedidos") {
-        reprogramaRpaPedidos(JSON.parse(e.taskdata), e.idTask);
-      }
-    });
+    // /agendaCron guarda el horario como "APIPedidos". Vale solo el último.
+    const ultima = data.filter((e) => e.aplicacion === "APIPedidos").at(-1);
+    if (ultima) {
+      reprogramaRpaPedidos(JSON.parse(ultima.taskdata), ultima.idTask);
+    }
 
     return data;
   } catch (error) {

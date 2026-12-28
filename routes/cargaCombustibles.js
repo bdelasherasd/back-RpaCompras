@@ -56,6 +56,7 @@ router.post(
     upload.single("file"),
     async function (req, res) {
         showLog(req, res);
+        errores = []; // no arrastrar los errores de la carga anterior
         try {
             await processExcel(req.file.path);
             res
@@ -68,9 +69,11 @@ router.post(
 );
 
 // xlsx 0.20 entrega los saltos de línea de los encabezados como \n, y este archivo los
-// busca como \r\n ("Forma Pago\r\n(Numero de cod)").
-const conEncabezadosCRLF = (row) =>
-    Object.fromEntries(Object.entries(row).map(([k, v]) => [k.replace(/\r?\n/g, "\r\n"), v]));
+// busca como \r\n ("Forma Pago\r\n(Numero de cod)"). __rowNum__ es la fila del Excel, desde 0.
+const conEncabezadosCRLF = (row) => ({
+    ...Object.fromEntries(Object.entries(row).map(([k, v]) => [k.replace(/\r?\n/g, "\r\n"), v])),
+    __rowNum__: row.__rowNum__,
+});
 
 async function processExcel(filePath) {
     const workbook = XLSX.readFile(filePath);
@@ -92,21 +95,18 @@ async function processExcel(filePath) {
 }
 let errores = [];
 const validaData = async (jsonData2) => {
-    errores = [];
-    let rowCount = 1;
     // Guardar los datos en la base de datos
     for (const row of jsonData2) {
-        rowCount++;
+        const rowCount = row.__rowNum__ + 1; // número de fila que se ve en Excel
 
 
         let erroresEncabezado = "";
-        if (rowCount === 2) {
+        if (row === jsonData2[0]) {
             erroresEncabezado = await validaEncabezados(row);
             if (erroresEncabezado !== "") {
                 console.error("Error en los encabezados:", erroresEncabezado);
                 throw new Error(`Error en los encabezados: ${erroresEncabezado}`);
             }
-            continue;
         }
 
 

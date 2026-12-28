@@ -47,10 +47,15 @@ Module._load = function (nombre, ...resto) {
 };
 
 let servidor, base;
+let equipo = "10.0.0.1"; // dirección desde la que llegan las peticiones
 before(async () => {
   const express = require("express");
   const { exigirSesion } = require("../middleware/sesion");
   const app = express();
+  app.use((req, res, next) => {
+    Object.defineProperty(req.socket, "remoteAddress", { value: equipo, configurable: true });
+    next();
+  });
   app.use(require("express-session")({ secret: "prueba", resave: false, saveUninitialized: false }));
   app.use(require("express-sanitizer")());
   app.use(express.json());
@@ -97,6 +102,51 @@ test("el login abre la sesión, no entrega la clave y respeta los permisos", asy
 
   await post("/usuario/logout", {}, cookie);
   assert.equal((await pedir("/generadorOC/listVisadores")).status, 401);
+});
+
+test("el login se bloquea 15 minutos tras 5 contraseñas incorrectas", async (t) => {
+  usuarios.push(
+    { idUsuario: 4, username: "eva", email: "eva@demo.test", password: bcrypt.hashSync("clave-eva", 4) },
+    { idUsuario: 5, username: "sol", email: "sol@demo.test", password: bcrypt.hashSync("clave-sol", 4) },
+  );
+  const entrar = async (email, password) => (await login(email, password)).datos;
+
+  // Entrar bien reinicia la cuenta.
+  for (let i = 0; i < 4; i++) await entrar("eva@demo.test", "mala");
+  assert.equal((await entrar("eva@demo.test", "clave-eva")).error, false);
+
+  // Todas a la vez: tampoco pasan más de 5.
+  const juntos = await Promise.all(Array.from({ length: 8 }, () => entrar("eva@demo.test", "mala")));
+  assert.equal(juntos.filter((r) => r.bloqueado).length, 3);
+
+  // Bloqueado aunque la contraseña sea correcta y se falsee la dirección.
+  const data = CryptoJS.AES.encrypt(JSON.stringify({ email: "eva@demo.test", password: "clave-eva" }), "ZP7777").toString();
+  const res = await fetch(`${base}/usuario/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": "9.9.9.9" },
+    body: JSON.stringify({ data }),
+  });
+  assert.equal(res.status, 429);
+  assert.match((await res.json()).error, /en 15 minuto/);
+
+  assert.equal((await entrar("sol@demo.test", "clave-sol")).error, false); // otro usuario sigue entrando
+  for (let i = 0; i < 5; i++) await entrar("nadie@demo.test", "mala");
+  assert.ok((await entrar("nadie@demo.test", "mala")).bloqueado); // no revela si el correo existe
+
+  // Recuperar la contraseña quita el bloqueo, también el de otro equipo.
+  for (equipo of ["10.0.0.2", "10.0.0.1"]) {
+    for (let i = 0; i < 5; i++) await entrar("sol@demo.test", "mala");
+  }
+  assert.ok((await entrar("SOL@demo.test ", "clave-sol")).bloqueado);
+  const { codigo } = await pedirCodigo("sol@demo.test");
+  await post("/usuario/recoverUpdatePassword", { email: "sol@demo.test", password: "clave-nueva", codigo });
+  for (equipo of ["10.0.0.2", "10.0.0.1"]) {
+    assert.equal((await entrar("sol@demo.test", "clave-nueva")).error, false);
+  }
+
+  const ahora = Date.now();
+  t.mock.method(Date, "now", () => ahora + 16 * 60 * 1000);
+  assert.equal((await entrar("eva@demo.test", "clave-eva")).error, false);
 });
 
 test("admin entra a todo", async () => {
