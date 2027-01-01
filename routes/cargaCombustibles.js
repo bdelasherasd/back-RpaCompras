@@ -346,7 +346,7 @@ const validaFechaProceso = async (empresa, fechaProceso, rowCount, fieldName) =>
             ,[Id_Usuario_Ing_Reg]
             ,[Fec_Ult_Modif_Reg]
             ,[Id_Usuario_Ult_Modif_Reg]
-        FROM [fin700].[dbo].[LogT_Correlativos] 
+        FROM LogT_Correlativos 
         WHERE pempid = :empresa
         AND Id_Funcionalidad='ADQOPEOCOMPRA'
         AND PERID = :perid`;

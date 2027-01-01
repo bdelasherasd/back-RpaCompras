@@ -19,6 +19,7 @@ const { Op } = require("sequelize");
 
 // const timeZone = process.env.TIMEZONE;
 
+const habilitaProcesoOCRpa = process.env.habilitaProcesoOCRpa === "si";
 
 const permisos = {
     origin: "*",
@@ -53,6 +54,9 @@ setInterval(async () => {
     // if (!estaEnRangoHorario()) {
     //     return;
     // }
+    if (!habilitaProcesoOCRpa) {
+        return;
+    }
     await GenerarOrdenCompra();
     await aprobarOrdenCompra();
     await GenerarOrdenCompraCombustibles();
@@ -250,7 +254,7 @@ const encolaProcesoOrden = async (pedido) => {
     } catch (error) {
         console.error(`Error procesando orden de compra para pedido ID: ${pedido.id}`, error);
         await rpaPedidos.update(
-            { mensajeError: `Error procesando orden de compra: ${error.message}` },
+            { mensajeError: `${error.message.substring(0, 255)}` },
             { where: { id: pedido.id } }
         );
     } finally {
@@ -1273,12 +1277,6 @@ const procesarDetalleCombustible = async (detPedido) => {
     frame = page.frameLocator('iframe.k-content-frame[src*="ucAdqComprasDetalle"]');
 
     console.log(`Procesando detalle de combustible para el producto: ${JSON.stringify(detPedido.codigo_producto)}`);
-    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').click();
-    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').press('ControlOrMeta+a');
-    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').fill(`${detPedido.codigo_producto}`);
-    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').press('Tab');
-    await page.waitForLoadState('load');
-    await page.waitForTimeout(300);
 
     await frame.locator('//*[@id="ctl11_CConsumoCod"]').click();
     await frame.locator('//*[@id="ctl11_CConsumoCod"]').press('ControlOrMeta+a');
@@ -1286,6 +1284,15 @@ const procesarDetalleCombustible = async (detPedido) => {
     await frame.locator('//*[@id="ctl11_CConsumoCod"]').press('Tab');
     await page.waitForLoadState('load');
     await page.waitForTimeout(300);
+
+
+    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').click();
+    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').press('ControlOrMeta+a');
+    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').fill(`${detPedido.codigo_producto}`);
+    await frame.locator('//*[@id="ctl11_CodigoAlternativo"]').press('Tab');
+    await page.waitForLoadState('load');
+    await page.waitForTimeout(300);
+
 
     await frame.locator('//*[@id="ctl11_BodegaCod"]').click();
     await frame.locator('//*[@id="ctl11_BodegaCod"]').press('ControlOrMeta+a');

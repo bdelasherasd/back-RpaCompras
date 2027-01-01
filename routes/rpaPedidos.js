@@ -28,6 +28,7 @@ const urlfin700 = process.env.urlfin700;
 const uidfin700 = process.env.uidfin700;
 const pwdfin700 = process.env.pwdfin700;
 const timeZone = process.env.TIMEZONE;
+const habilitaProcesoOCRpa = process.env.habilitaProcesoOCRpa === "si";
 
 
 const permisos = {
@@ -205,10 +206,11 @@ async function getPedidos(nroPedido) {
     INNER JOIN LogT_PedidoMaterialDet PedDet ON ProDet.pPedidoMaterialDetId = PedDet.PedidoMaterialDetId 
     INNER JOIN LogT_PedidoMaterialCab PedCab ON PedDet.pPedidoMaterialId = PedCab.PedidoMaterialId 
     INNER JOIN Usu_Usuarios Usu ON PedCab.UsuarioProceso = Usu.ID_USUARIO 
-    WHERE Cab.ConEstCod in (1,2) 
+    WHERE Cab.ConEstCod in (1) 
       AND Cab.UsuarioProceso = 'RPAADQ'
       and (PedCab.PedidoMaterialId = :nroPedido or :nroPedido = 0)
-    GROUP BY PedCab.pEmpId, PedCab.PedidoMaterialId, PedCab.pListaPreCabId`.replace(/[\r\n]+/g, " ");
+    GROUP BY PedCab.pEmpId, PedCab.PedidoMaterialId, PedCab.pListaPreCabId
+    ORDER BY PedCab.pEmpId, PedCab.PedidoMaterialId`.replace(/[\r\n]+/g, " ");
 
 
     let data = await sequelizeFin700.query(query, { replacements: { nroPedido: Number(nroPedido) } });
@@ -248,6 +250,11 @@ let ultimoAvanceValidacion = 0;
 const TIEMPO_SIN_AVANCE = 90 * 1000;
 
 const procesaData = async (nroPedido) => {
+    if (!habilitaProcesoOCRpa) {
+        console.log("El proceso de validación de pedidos está deshabilitado.");
+        return;
+    }
+
     if (procesandoPedidos) {
         console.log("Procesando pedidos. Skipping this run.");
         throw new Error("Ya está procesando pedidos.");
@@ -615,6 +622,10 @@ const procesaLineaDocumentos = async (empId, nroPedido, linea, totalPedidoFloat,
 // Validador de pedidos
 const INTERVALO_SEGUNDOS = 15;
 setInterval(async () => {
+    if (!habilitaProcesoOCRpa) {
+        console.log("El proceso de validación de pedidos está deshabilitado.");
+        return;
+    }
     await ValidarPedidos();
 }, INTERVALO_SEGUNDOS * 1000);
 
@@ -706,8 +717,15 @@ const getDataFin700 = async (pedido) => {
 `;
     const result = await sequelizeFin700.query(sql, { type: sequelize.QueryTypes.SELECT, replacements: { empId: pedido.empId, nroPedido: pedido.nroPedido } });
     const data = result[0];
+    let totalPedido = 0
+    for (const row of result) {
+        totalPedido += row.TotalPedido || 0;
+    }
+    //redondear totalPedido a 0 decimales
+    totalPedido = Math.round(totalPedido);
+
     await rpaPedidos.update(
-        { rutPedido: limpiaRut(data.EntRut), totalPedido: data.TotalPedido, monedaPedido: data.MonSimbolo },
+        { rutPedido: limpiaRut(data.EntRut), totalPedido: totalPedido, monedaPedido: data.MonSimbolo },
         { where: { empid: pedido.empId, nroPedido: pedido.nroPedido } }
     );
     return data.ListaPrecios;
@@ -883,11 +901,12 @@ Devuelve estrictamente un objeto JSON válido con la siguiente estructura exacta
         config: {
             // Forzamos la respuesta a un JSON con la estructura exacta
             responseMimeType: "application/json",
+            temperature: 0,
             responseSchema: {
                 type: Type.OBJECT,
                 properties: {
                     rut: { type: Type.STRING, description: "RUT chileno o identificador fiscal" },
-                    total: { type: Type.NUMBER, description: "Monto total de la transacción" },
+                    total: { type: Type.NUMBER, description: "Usar el valor NETO si existe en el documento; solo usar el TOTAL si no hay neto; 0 si no viene." },
                     moneda: { type: Type.STRING, description: "Código de moneda, ej: $, US$ o UF" },
                     firmaElectronica: { type: Type.STRING, description: "si/no" },
                     firmaManuscrita: { type: Type.STRING, description: "si/no" },

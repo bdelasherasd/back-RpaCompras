@@ -33,7 +33,9 @@ var rpaPedidos = sequelize.define("rpaPedidos", {
   cantidadMonedas: type.INTEGER,
   listaPrecios: type.INTEGER,
   correlativo: type.INTEGER,
-  usuarioAutorizador: type.STRING
+  usuarioAutorizador: type.STRING,
+  enRevision: type.BOOLEAN,
+  observacionForzamiento: type.STRING
 });
 //sequelize.sync({ alter: true });
 

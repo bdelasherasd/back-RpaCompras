@@ -8,6 +8,7 @@ const showLog = require("../middleware/showLog");
 const { permiso } = require("../middleware/sesion");
 const XLSX = require("xlsx");
 const fs = require("fs");
+const { Op } = require("sequelize");
 const { ok } = require("assert");
 const sequelizeFin700 = require("../models/sequelizeFin700");
 const sequelize = require("../models/sequelizeConnection");
@@ -39,16 +40,19 @@ const storage = multer.diskStorage({
 });
 const upload = multer({ storage });
 
-// Motivo por el que una SC rechazada no se puede forzar, o null si se puede.
+// Motivo por el que una SC en revisión no se puede forzar, o null si se puede.
 // Solo se fuerza cuando Fin700 tiene los datos para hacer la OC y lo que falla es
-// la cotización (no coincide o no viene). "p" es una fila de rpaPedidos.
+// la cotización (no coincide o no viene). Las incongruencias de moneda nunca se
+// fuerzan. "p" es una fila de rpaPedidos.
 const motivoNoForzar = (p) => {
-    if (p.eliminado) return "La solicitud fue eliminada de la cola";
-    if (p.NroOc) return "La solicitud ya tiene una OC";
-    if (p.porValidar) return "El robot aún está validando la solicitud";
-    if (p.okParaOC) return "La solicitud ya está lista para generar la OC";
-    if (p.correlativo == -1) return "No hay correlativo en Fin700";
-    if (p.cantidadMonedas > 1) return "La solicitud tiene más de una moneda en Fin700";
+    if (p.eliminado) return "El pedido fue rechazado definitivamente";
+    if (p.NroOc) return "El pedido ya tiene una OC";
+    if (p.porValidar) return "El robot aún está validando el pedido";
+    if (p.okParaOC) return "El pedido ya está listo para generar la OC";
+    if (p.correlativo == -1) return "No hay correlativo en Fin700. Cuando esté habilitado, elimine el pedido de la lista para que se valide de nuevo";
+    if (p.cantidadMonedas > 1) return "El pedido tiene más de una moneda en Fin700. Cuando hay incongruencias de moneda no se puede forzar";
+    // Sin adjunto no hay moneda que comparar: eso no es una incongruencia.
+    if (!p.okMoneda && String(p.archivo ?? "").trim()) return "La moneda de la cotización no coincide con la de Fin700. Cuando hay incongruencias de moneda no se puede forzar";
     if (!String(p.rutPedido ?? "").trim()) return "Falta el RUT del proveedor en Fin700";
     if (!(p.totalPedido > 0)) return "Falta el monto en Fin700";
     if (!String(p.monedaPedido ?? "").trim()) return "Falta la moneda en Fin700";
@@ -96,7 +100,8 @@ router.get("/cola", cors(), permiso("ejecutor-rpa"), async function (req, res) {
         // Datos de la validación del robot que la grilla necesita y el SP no entrega:
         // porValidar (aún no se chequea), okRut, okTotal, okMoneda, monedaPedido
         // (moneda en Fin700) e iaMoneda (moneda leída del documento).
-        // Además: forzadaPor (usuario que forzó la carga) y motivoNoForzar.
+        // Además: forzadaPor (usuario que forzó la carga), motivoNoForzar y createdAt
+        // (cuándo entró a la app).
         // El id de la cola es el id de rpaPedidos (mismo criterio que /ScPorId).
         const ids = cola
             .map((e) => parseInt(String(e.id).split("-")[0]))
@@ -104,7 +109,7 @@ router.get("/cola", cors(), permiso("ejecutor-rpa"), async function (req, res) {
         if (ids.length > 0) {
             sql = `select id, porValidar, okRut, okTotal, okMoneda, monedaPedido, iaMoneda,
                           okParaOC, correlativo, cantidadMonedas, rutPedido, totalPedido,
-                          NroOc, eliminado, usuarioAutorizador
+                          NroOc, eliminado, usuarioAutorizador, archivo, createdAt
                    from rpaPedidos where id in (${ids.join(",")})`;
             const validaciones = await sequelize.query(sql, { type: sequelize.QueryTypes.SELECT });
             const validacionPorId = {};
@@ -128,6 +133,9 @@ router.get("/cola", cors(), permiso("ejecutor-rpa"), async function (req, res) {
                 // El SP calcula el estado solo con la cotización: una SC forzada
                 // seguiría "rechazada" aunque ya esté lista para el robot.
                 if (e.forzadaPor && v.okParaOC) e.estado = "lista";
+                // Lo que el SP llama "rechazada" lo decide el usuario: queda en revisión.
+                if (e.estado === "rechazada") e.estado = e.porValidar ? "pendiente" : "en_revision";
+                e.createdAt = v.createdAt;
             });
         }
 
@@ -278,23 +286,89 @@ router.post("/actualizarVisador", cors(), permiso("ejecutor-rpa", "combustibles"
     }
 });
 
+router.post("/actualizarEstadoRevision", cors(), permiso("ejecutor-rpa"), async function (req, res) {
+    showLog(req, res);
+    try {
+        const { idSc, enRevision } = req.body;
+        const sql = `
+        begin transaction;
+        update rpaPedidos set enRevision = :enRevision where id = :idSc;
+        commit;`;
+        await sequelize.query(sql, { type: sequelize.QueryTypes.UPDATE, replacements: { idSc, enRevision } });
+        res.status(200).send({ ok: true });
+    } catch (error) {
+        res.status(500).send({ error: error.message, ok: false });
+    }
+});
+
+router.post("/actualizarObservacionForzamiento", cors(), permiso("ejecutor-rpa"), async function (req, res) {
+    showLog(req, res);
+    try {
+        const { idSc } = req.body;
+        const observacionForzamiento = String(req.body.observacionForzamiento ?? "").trim();
+        if (!observacionForzamiento || observacionForzamiento.length > 200) {
+            return res.status(400).send({
+                ok: false,
+                error: "El motivo es obligatorio y admite máximo 200 caracteres",
+            });
+        }
+        const sql = `
+        begin transaction;
+        update rpaPedidos set observacionForzamiento = :observacionForzamiento where id = :idSc;
+        commit;`;
+        await sequelize.query(sql, { type: sequelize.QueryTypes.UPDATE, replacements: { idSc, observacionForzamiento } });
+        res.status(200).send({ ok: true });
+    } catch (error) {
+        res.status(500).send({ error: error.message, ok: false });
+    }
+});
+
+// Solo se rechaza o se quita lo que está en revisión: el robot no lo está validando
+// ni lo tiene listo para hacer la OC.
+const enRevision = { NroOc: 0, okParaOC: false, porValidar: false };
+const errorNoEnRevision = "El pedido ya no está en revisión. Actualice la tabla.";
+
+// Rechazo definitivo: la fila se conserva con eliminado = 1, así queda en el
+// historial y el robot no la vuelve a traer (getPedidos omite las que ya existen).
 router.post("/eliminarRechazada", cors(), permiso("ejecutor-rpa"), async function (req, res) {
     showLog(req, res);
     try {
         const { idSc } = req.body;
-
-        const pedido = await rpaPedidos.findByPk(idSc);
-        if (pedido) {
-            if (pedido.correlativo == -1) {
-                await rpaPedidos.destroy({ where: { id: idSc } });
-            } else {
-                await rpaPedidos.update({ eliminado: 1 }, { where: { id: idSc } });
-            }
+        const [rechazadas] = await rpaPedidos.update(
+            { eliminado: true },
+            { where: { id: Number(idSc) || 0, ...enRevision } }
+        );
+        if (rechazadas === 0) {
+            return res.status(409).send({ ok: false, error: errorNoEnRevision });
         }
         res.status(200).send({ ok: true });
-
+    } catch (error) {
+        res.status(500).send({ error: error.message, ok: false });
     }
-    catch (error) {
+});
+
+// Quita el pedido de la lista sin rechazarlo: se borran sus filas (una por
+// documento) y, si sigue asignado al RPA, getPedidos lo vuelve a traer y validar.
+router.post("/eliminarDeLista", cors(), permiso("ejecutor-rpa"), async function (req, res) {
+    showLog(req, res);
+    try {
+        const { idSc } = req.body;
+        const pedido = await rpaPedidos.findByPk(Number(idSc) || 0);
+        const borradas = pedido && !pedido.eliminado
+            ? await rpaPedidos.destroy({
+                where: {
+                    empId: pedido.empId,
+                    nroPedido: pedido.nroPedido,
+                    eliminado: { [Op.or]: [null, false] },
+                    ...enRevision,
+                },
+            })
+            : 0;
+        if (borradas === 0) {
+            return res.status(409).send({ ok: false, error: errorNoEnRevision });
+        }
+        res.status(200).send({ ok: true });
+    } catch (error) {
         res.status(500).send({ error: error.message, ok: false });
     }
 });
@@ -316,7 +390,7 @@ router.post("/reinsertar", cors(), permiso("ejecutor-rpa"), async function (req,
 });
 
 
-// Forzar la carga de una SC rechazada: la OC se hace con los datos de Fin700.
+// Forzar la carga de una SC en revisión: la OC se hace con los datos de Fin700.
 // idContacto solo es obligatorio si el proveedor tiene varios contactos.
 router.post("/reinsertarPuro", cors(), permiso("ejecutor-rpa"), async function (req, res) {
     showLog(req, res);
@@ -335,12 +409,15 @@ router.post("/reinsertarPuro", cors(), permiso("ejecutor-rpa"), async function (
 
         const pedido = await rpaPedidos.findByPk(id);
         if (!pedido) {
-            return res.status(404).send({ ok: false, error: "La solicitud no existe" });
+            return res.status(404).send({ ok: false, error: "El pedido no existe" });
         }
         let motivo = motivoNoForzar(pedido);
         // Las SC sin adjunto no guardan cantidadMonedas: se consulta en Fin700.
         if (!motivo && (await getCantidadMonedas(pedido)) !== 1) {
-            motivo = "La solicitud debe tener una sola moneda en Fin700";
+            motivo = "El pedido debe tener una sola moneda en Fin700. Cuando hay incongruencias de moneda no se puede forzar";
+        }
+        if (!motivo && !String(pedido.observacionForzamiento ?? "").trim()) {
+            motivo = "Falta el motivo para forzar la carga";
         }
         if (motivo) {
             return res.status(409).send({ ok: false, error: motivo });
@@ -366,12 +443,12 @@ router.post("/reinsertarPuro", cors(), permiso("ejecutor-rpa"), async function (
 
         // Se repiten las condiciones por si el robot cambió la SC entre medio.
         const [actualizadas] = await rpaPedidos.update(cambios, {
-            where: { id, NroOc: 0, porValidar: false, okParaOC: pedido.okParaOC },
+            where: { id, NroOc: 0, porValidar: false, okParaOC: pedido.okParaOC, eliminado: pedido.eliminado },
         });
         if (actualizadas === 0) {
             return res.status(409).send({
                 ok: false,
-                error: "La solicitud cambió mientras se forzaba. Actualice la tabla.",
+                error: "El pedido cambió mientras se forzaba. Actualice la tabla.",
             });
         }
 
